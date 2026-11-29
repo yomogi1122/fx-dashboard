@@ -21,7 +21,7 @@ KEEP_YEARS = 10
 
 TIER = {"ecb": "一次(ECB)", "eurostat": "一次(Eurostat)", "boe": "一次(イングランド銀行)",
         "rba": "一次(豪準備銀行)", "ons": "一次(英国統計局)", "boj": "一次(日本銀行)", "mof": "一次(財務省)",
-        "nyfed": "一次(NY連銀)", "bls": "一次(米労働統計局)", "treasury": "一次(米財務省)", "merge": "一次(複数公式統計を連結)", "bis": "一次(BIS・各中銀公表値)",
+        "nyfed": "一次(NY連銀)", "oecd": "一次(OECD・各国統計局公表値)", "bls": "一次(米労働統計局)", "treasury": "一次(米財務省)", "merge": "一次(複数公式統計を連結)", "bis": "一次(BIS・各中銀公表値)",
         "dbnomics": "一次(DBnomics経由)", "dbnomics_multi": "一次(DBnomics経由)", "fred": "二次(FRED)",
         "yahoo": "二次(Yahoo)", "stooq": "二次(Stooq)"}
 
@@ -151,6 +151,8 @@ class Engine:
             return self.f.fetch_nyfed_effr()
         if t == "bis":
             return self.f.fetch_bis_cbpol(s["cc"])
+        if t == "oecd":
+            return self.f.fetch_oecd(s["flow"], s["key"])
         if t == "bls":
             return self.f.fetch_bls(s["id"])
         if t == "treasury":
@@ -193,7 +195,7 @@ class Engine:
                 with self.lock:
                     self.data["ind"][ind["id"]] = {
                         "series": series, "src": tier, "src_id": s.get("id") or s.get("key")
-                        or s.get("dataset") or s.get("code") or s.get("series") or s.get("path")
+                        or s.get("dataset") or s.get("code") or (s.get("key") and s.get("flow") and s["key"]) or s.get("series") or s.get("path")
                         or (s.get("ids") or [None])[-1] or s.get("cc")
                         or (s["parts"][0].get("id") if s.get("parts") else None) or s["type"],
                         "fetched": time.time(), "fallback_used": s is not ind["sources"][0], "sig": sig}

@@ -107,6 +107,13 @@ def _rba(table, series):
     return {"type": "rba", "table": table, "series": series}
 
 
+QNA = "OECD.SDD.NAD,DSD_NAMAIN1@DF_QNA,1.1"
+
+
+def _oecd(flow, key):
+    return {"type": "oecd", "flow": flow, "key": key}
+
+
 def _bis(cc):
     return {"type": "bis", "cc": cc}
 
@@ -136,7 +143,8 @@ INDICATORS = [
     _I("JP_CORECPI", "JP", "コアCPI(生鮮除く・前年比)", "%", "M", True,
        [_dbn("STATJP/CPIm/733")], "yoy", 1),
     _I("JP_GDP", "JP", "実質GDP(前期比)", "%", "Q", True,
-       [_dbn("OECD/DSD_NAMAIN1@DF_QNA/Q.Y.JPN.S1.S1.B1GQ._Z._Z._Z.PC.L.G1.T0102"), _dbn("ESRI/nritu-jk/GDP")], None, 1),
+       [_oecd(QNA, "Q.Y.JPN.S1.S1.B1GQ._Z._Z._Z.PC.L.G1.T0102"),
+        _dbn("OECD/DSD_NAMAIN1@DF_QNA/Q.Y.JPN.S1.S1.B1GQ._Z._Z._Z.PC.L.G1.T0102")], None, 1),
     _I("JP_RATE", "JP", "無担保コール翌日物(日銀)", "%", "D", True,
        [{"type": "boj", "db": "FM01", "code": "STRDCLUCON"}, _bis("JP")], None, 3),
     _I("JP_10Y", "JP", "10年国債利回り(財務省)", "%", "D", False,
@@ -176,13 +184,15 @@ INDICATORS = [
     _I("AU_RATE", "AU", "政策金利(キャッシュレート目標)", "%", "M", True,
        [_rba("f1.1-data", "FIRMMCRT"), _bis("AU")], None, 2),
     _I("AU_10Y", "AU", "10年国債利回り", "%", "D", False, [_rba("f2-data", "FCMYGBAG10D")]),
-    # ---------------- 中国(国家統計局=DBnomics経由 / 人民銀行の政策金利=BIS)
+    # ---------------- 中国(国家統計局の公表値=OECD・DBnomics経由 / 人民銀行の政策金利=BIS)
     _I("CN_CPI", "CN", "消費者物価指数(前年比)", "%", "M", True,
-       [{"type": "dbnomics_multi", "offset": 100.0,
+       [_oecd("OECD.SDD.TPS,DSD_PRICES@DF_PRICES_ALL,1.0", "CHN.M.N.CPI.PA._T.N.GY"),
+        {"type": "dbnomics_multi", "offset": 100.0,
          "ids": ["NBS/M_A010101/A01010101", "NBS/M_A01010G/A01010G01", "NBS/M_A01010J/A01010J01"]}], None, 1),
     _I("CN_INDPRO", "CN", "工業付加価値(前年比)", "%", "M", False,
        [_dbn("NBS/M_A0201/A020101")], None, 1),
     _I("CN_GDP", "CN", "実質GDP(前年同期比)", "%", "Q", True,
-       [_dbn("OECD/DSD_NAMAIN1@DF_QNA/Q.Y.CHN.S1.S1.B1GQ._Z._Z._Z.PC.L.GY.T0102")], None, 1),
+       [_oecd(QNA, "Q.Y.CHN.S1.S1.B1GQ._Z._Z._Z.PC.L.GY.T0102"),
+        _dbn("OECD/DSD_NAMAIN1@DF_QNA/Q.Y.CHN.S1.S1.B1GQ._Z._Z._Z.PC.L.GY.T0102")], None, 1),
     _I("CN_RATE", "CN", "政策金利(LPR 1年)", "%", "M", True, [_bis("CN")], None, 2),
 ]

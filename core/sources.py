@@ -280,6 +280,16 @@ def parse_treasury_xml(xml: bytes, field: str = "BC_10YEAR"):
     return out
 
 
+def fetch_oecd(flow: str, key: str, since: str = "2014-01"):
+    """OECD データAPI(SDMX)。各国統計局の公表値を収録。"""
+    url = f"https://sdmx.oecd.org/public/rest/data/{flow}/{key}?startPeriod={since}&format=csv"
+    rd = csv.DictReader(io.StringIO(http_text(url, timeout=60)))
+    res = _clean([(parse_period(r.get("TIME_PERIOD", "")), _num(r.get("OBS_VALUE"))) for r in rd])
+    if not res:
+        raise ValueError("OECD: no data")
+    return res
+
+
 def fetch_bis_cbpol(cc: str, freq: str = "M"):
     """BIS 各国中銀の政策金利(各中銀の公表値を収録)。"""
     url = f"https://stats.bis.org/api/v2/data/dataflow/BIS/WS_CBPOL/1.0/{freq}.{cc}?format=csv&startPeriod=2014-01"
