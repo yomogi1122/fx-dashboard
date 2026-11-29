@@ -117,6 +117,17 @@ def main():
     for n, s in sorted(out["status"].items()):
         if not s["ok"]:
             print(f"  NG {n}: {s['msg'][:200]}")
+    print("---- 指標一覧(最新日付 / 取得元)")
+    for k, v in out["indicators"].items():
+        ser = v.get("series") or []
+        print(f"  {k:11s} {ser[-1][0] if ser else '----------'} {ser[-1][1] if ser else '':>10} {v.get('src', 'なし')} {v.get('src_id', '')}")
+    for k, v in out["stocks"].items():
+        ser = v.get("series") or []
+        print(f"  {k:11s} {ser[-1][0] if ser else '----------'} {v.get('src', 'なし')}")
+    for k, v in out["fx"].items():
+        ser = v.get("series") or []
+        print(f"  {k:11s} {ser[-1][0] if ser else '----------'} live={v.get('live')}")
+    print(f"  news {len(out['news'])}件")
     if not (out["fx"] or out["indicators"]):
         sys.exit("no data at all")
 
