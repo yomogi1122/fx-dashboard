@@ -33,7 +33,7 @@ for u in sys.argv[1:]:
                     print(f'{prov}/{d["code"]} | {d.get("name","")[:100]} | {d.get("nb_series")}')
     elif u.startswith("DBS:"):
         path, _, q = u[4:].partition("|")
-        j = js(f"https://api.db.nomics.world/v22/series/{path}?limit=15&q=" + urllib.parse.quote(q.replace("+", " ")))
+        j = js(f"https://api.db.nomics.world/v22/series/{path}?limit=50&q=" + urllib.parse.quote(q.replace("+", " ")))
         if j:
             for d in j["series"]["docs"]:
                 print(f'{d.get("provider_code")}/{d.get("dataset_code")}/{d.get("series_code")} | {d.get("series_name","")[:110]}')
