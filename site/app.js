@@ -223,16 +223,31 @@ function renderFx() {
   detailPanel($("#fx-detail"), "fx", { title: `${pairName(S.sel.fx)}(ECB日次参照レート)`, series: e.series || [], dec: fxDec(S.sel.fx), unit: "", freq: "D", allow10: true, src: e.src });
 }
 
+// 系列(日付昇順 [日付, 値])から、前日・前週・前月の終値と1年前の値を求める
+function stockLevels(series) {
+  const n = series ? series.length : 0;
+  if (!n) return {};
+  const [ld] = series[n - 1], d = new Date(ld + "T00:00:00Z"), dow = (d.getUTCDay() + 6) % 7;
+  const wk = new Date(d.getTime() - dow * 864e5).toISOString().slice(0, 10), mo = ld.slice(0, 7) + "-01";
+  const before = (lim) => { for (let i = n - 1; i >= 0; i--) if (series[i][0] < lim) return series[i][1]; return null; };
+  return { prevClose: n > 1 ? series[n - 2][1] : null, weekClose: before(wk), monthClose: before(mo) };
+}
+// 最新日の1年前の日付以降で最初の値
+function yearAgo(series) {
+  const cut = cutYears(series || [], 1);
+  return cut.length ? cut[0][1] : null;
+}
+
 function renderStocks() {
   const ids = Object.keys(S.data.stocks).filter((k) => inCountry(S.data.stocks[k].country));
-  $("#st-table").innerHTML = `<table><thead><tr><th>指数</th><th>国</th><th class="n">終値</th><th class="n">前日比</th><th class="n">2年前比</th><th class="n">2年高値</th><th class="n">2年安値</th><th>日付</th></tr></thead><tbody>${
+  $("#st-table").innerHTML = `<table><thead><tr><th>指数</th><th>国</th><th class="n">終値</th><th class="n">前日比</th><th class="n">前日終値</th><th class="n">前週終値</th><th class="n">前月終値</th></tr></thead><tbody>${
     ids.map((k) => {
       const e = S.data.stocks[k], sm = summarize(e.series);
-      if (!sm) return `<tr class="fail" data-k="${k}"><td>${esc(e.name)}</td><td>${cname(e.country)}</td><td colspan="6">取得できていません</td></tr>`;
-      const pct = sm.prev ? (sm.change / sm.prev) * 100 : null, ago = sm.ago2y ? (sm.value / sm.ago2y - 1) * 100 : null;
-      return `<tr class="click ${S.sel.stocks === k ? "sel" : ""}" data-k="${k}"><td><b>${esc(e.name)}</b></td><td>${cname(e.country)}</td><td class="n"><b>${fmt(sm.value)}</b></td><td class="n">${chg(pct, 2, "%")}</td><td class="n">${chg(ago, 1, "%")}</td><td class="n">${fmt(sm.max2y)}</td><td class="n">${fmt(sm.min2y)}</td><td>${sm.date}</td></tr>`;
+      if (!sm) return `<tr class="fail" data-k="${k}"><td>${esc(e.name)}</td><td>${cname(e.country)}</td><td colspan="5">取得できていません</td></tr>`;
+      const pct = sm.prev ? (sm.change / sm.prev) * 100 : null, lv = stockLevels(e.series);
+      return `<tr class="click ${S.sel.stocks === k ? "sel" : ""}" data-k="${k}"><td><b>${esc(e.name)}</b></td><td>${cname(e.country)}</td><td class="n"><b>${fmt(sm.value)}</b></td><td class="n">${chg(pct, 2, "%")}</td><td class="n">${fmt(lv.prevClose)}</td><td class="n">${fmt(lv.weekClose)}</td><td class="n">${fmt(lv.monthClose)}</td></tr>`;
     }).join("")
-  }</tbody></table><p class="src">株価指数は取引所に無料の公式APIがないため Yahoo Finance(取得できない場合 Stooq)の日次終値です。</p>`;
+  }</tbody></table><p class="src">株価指数は取引所に無料の公式APIがないため Yahoo Finance(取得できない場合 Stooq)の日次終値です。前日終値=直前の営業日、前週終値=前週最後の営業日、前月終値=前月最後の営業日の終値です。</p>`;
   bindRows("#st-table", "stocks", renderStocks);
   if (!ids.includes(S.sel.stocks) && ids.length) S.sel.stocks = ids[0];
   const e = S.data.stocks[S.sel.stocks] || {};
@@ -279,12 +294,12 @@ function renderInd() {
     if (!inCountry(v.country) || (S.impOnly && !v.important)) continue;
     (byC[v.country] ||= []).push([k, v]);
   }
-  $("#ind-tables").innerHTML = calendarHtml() + CODES.filter((c) => byC[c]).map((c) => `<div class="card"><h3 class="country-h"><span class="cc">${cname(c)}</span></h3><div class="tbl"><table><thead><tr><th>指標</th><th class="n">最新値</th><th class="n">前回</th><th class="n">変化</th><th>対象期間</th><th class="n">2年前</th><th>2年の推移</th><th>取得元</th></tr></thead><tbody>${
+  $("#ind-tables").innerHTML = calendarHtml() + CODES.filter((c) => byC[c]).map((c) => `<div class="card"><h3 class="country-h"><span class="cc">${cname(c)}</span></h3><div class="tbl"><table><thead><tr><th>指標</th><th class="n">最新値</th><th class="n">前回</th><th class="n">変化</th><th>対象期間</th><th class="n">1年前</th><th>2年の推移</th><th>取得元</th></tr></thead><tbody>${
     byC[c].map(([k, v]) => {
       const sm = summarize(v.series), dec = v.decimals;
       const nm = `${v.important ? '<span class="star" title="重要指標(10年表示あり)">★</span> ' : ""}${esc(v.name)}`;
       if (!sm) return `<tr class="fail click" data-k="${k}"><td>${nm}</td><td colspan="7">取得できていません</td></tr>`;
-      return `<tr class="click ${S.sel.ind === k ? "sel" : ""}" data-k="${k}"><td>${nm}</td><td class="n"><b>${fmt(sm.value, dec)}</b> <small>${esc(v.unit)}</small></td><td class="n">${fmt(sm.prev, dec)}</td><td class="n">${chg(sm.change, dec)}</td><td>${periodLabel(sm.date, v.freq)}${staleMark(sm.date, v.freq)}</td><td class="n">${fmt(sm.ago2y, dec)}</td><td style="width:110px;min-width:90px"><div style="height:24px">${sparkline(v.series)}</div></td><td class="src">${esc(v.src)}${v.fallback_used ? "(代替)" : ""}</td></tr>`;
+      return `<tr class="click ${S.sel.ind === k ? "sel" : ""}" data-k="${k}"><td>${nm}</td><td class="n"><b>${fmt(sm.value, dec)}</b> <small>${esc(v.unit)}</small></td><td class="n">${fmt(sm.prev, dec)}</td><td class="n">${chg(sm.change, dec)}</td><td>${periodLabel(sm.date, v.freq)}${staleMark(sm.date, v.freq)}</td><td class="n">${fmt(yearAgo(v.series), dec)}</td><td style="width:110px;min-width:90px"><div style="height:24px">${sparkline(v.series)}</div></td><td class="src">${esc(v.src)}${v.fallback_used ? "(代替)" : ""}</td></tr>`;
     }).join("")
   }</tbody></table></div></div>`).join("") || '<div class="card empty">該当する指標がありません</div>';
   $("#ind-tables").querySelectorAll("td svg").forEach((s) => { s.style.width = "100%"; s.style.height = "24px"; });
