@@ -8,7 +8,7 @@ const EU_MEMBERS = ["FR", "DE"];
 
 const S = {
   data: null, tab: "overview", country: "ALL", impOnly: false,
-  sel: { fx: "USD/JPY", stocks: "N225", ind: "US_CPI" },
+  sel: { fx: "USD/JPY", stocks: "N225", ind: "US_CPI", bonds: "US" },
   range: { fx: 2, stocks: 2, ind: 2 },
   nextAt: Date.now() + REFRESH_MS, hiddenAt: null,
 };
@@ -346,6 +346,52 @@ function renderStatus() {
   }</tbody></table>`;
 }
 
+/* ------------------------------------------------------------ 国債(10年債利回り) */
+const isDailySeries = (s) => s && s.length > 1 && (Date.parse(s[s.length - 1][0]) - Date.parse(s[s.length - 2][0])) / 864e5 <= 10;
+
+function renderBonds() {
+  const B = S.data.bonds || {};
+  const ids = CODES.filter((c) => B[c] && inCountry(c));
+  $("#bond-table").innerHTML = `<table><thead><tr><th>国</th><th class="n">利回り(%)</th><th class="n">前日比(%ポイント)</th><th>日付</th><th>取得元</th></tr></thead><tbody>${
+    ids.map((c) => {
+      const e = B[c], sm = summarize(e.series);
+      if (!sm) return `<tr class="fail click ${S.sel.bonds === c ? "sel" : ""}" data-k="${c}"><td><b>${cname(c)}</b></td><td colspan="4">取得できていません(データ取得状況タブを参照)</td></tr>`;
+      const daily = isDailySeries(e.series);
+      return `<tr class="click ${S.sel.bonds === c ? "sel" : ""}" data-k="${c}"><td><b>${cname(c)}</b></td><td class="n"><b>${fmt(sm.value, 3)}</b></td><td class="n">${daily ? chg(sm.change, 3) : '<span class="flat">日次なし</span>'}</td><td>${sm.date}${daily ? "" : ' <span class="badge stale" title="日次の取得元が使えず月次データです">月次</span>'}</td><td class="src">${srcBadge(e.src)}${e.fallback_used ? "(代替)" : ""}</td></tr>`;
+    }).join("") || '<tr><td colspan="5" class="empty">該当するデータがありません</td></tr>'
+  }</tbody></table><p class="src">前日比は直前の営業日からの利回りの差(%ポイント。0.010=1bp)です。一次情報の日次データが取れない国は Stooq(二次)または月次データで代替し、その旨を表示します。</p>`;
+  bindRows("#bond-table", "bonds", renderBonds);
+
+  // 過去20日: 各国の直近20営業日の日付を集め、新しい順に20行
+  const per = {};
+  for (const c of ids) {
+    const s = B[c].series || [];
+    if (!isDailySeries(s)) continue;
+    const m = new Map();
+    s.forEach((p, i) => m.set(p[0], { v: p[1], d: i > 0 ? p[1] - s[i - 1][1] : null }));
+    per[c] = { m, dates: s.slice(-20).map((p) => p[0]) };
+  }
+  const days = [...new Set(Object.values(per).flatMap((x) => x.dates))].sort().reverse().slice(0, 20);
+  const dc = ids.filter((c) => per[c]);
+  $("#bond-days").innerHTML = dc.length ? `<table><thead><tr><th>日付</th>${dc.map((c) => `<th class="n">${cname(c)}</th>`).join("")}</tr></thead><tbody>${
+    days.map((d) => `<tr><td>${d}</td>${dc.map((c) => { const x = per[c].m.get(d); return x && per[c].dates.includes(d) ? `<td class="n"><b>${fmt(x.v, 3)}</b><br><small>${chg(x.d, 3)}</small></td>` : '<td class="n muted">-</td>'; }).join("")}</tr>`).join("")
+  }</tbody></table><p class="src">数値=利回り(%)、下段=前日比(%ポイント)。休場日などで値がない日は「-」です。</p>` : '<div class="empty">日次データがありません</div>';
+
+  if (!ids.includes(S.sel.bonds) && ids.length) S.sel.bonds = ids[0];
+  const e = B[S.sel.bonds] || {}, s = e.series || [];
+  const panel = (box, id, label, yrs) => {
+    const vis = cutYears(s, yrs), sm = summarize(s);
+    if (!sm || vis.length < 2) { $(box).innerHTML = `<h2>${label}</h2><div class="empty">データがありません</div>`; return; }
+    const v = vis.map((p) => p[1]);
+    $(box).innerHTML = `<h2>${cname(S.sel.bonds)} 10年国債利回り <small>${label}</small></h2>
+      <div class="kpis"><div>最新<b>${fmt(sm.value, 3)}%</b></div><div>期間内 高値 / 安値<b>${fmt(Math.max(...v), 3)} / ${fmt(Math.min(...v), 3)}</b></div><div>期間の変化<b>${chg(sm.value - vis[0][1], 3)}</b></div></div>
+      <div class="chart" id="${id}"></div><div class="src" style="margin-top:6px">取得元: ${srcBadge(e.src)}${yrs > 2 ? " ※1年より前は週ごとの最終値" : ""}</div>`;
+    mountChart($("#" + id), vis, { dec: 3, unit: "%", freq: "D", id, title: label });
+  };
+  panel("#bond-c20", "bond20", "過去20年の推移", 20);
+  panel("#bond-c1", "bond1", "過去1年の推移", 1);
+}
+
 function renderOverview() {
   const box = $("#tab-overview");
   const fx = fxRows();
@@ -356,15 +402,19 @@ function renderOverview() {
     return `<div class="tile" data-go="stocks" data-k="${k}"><div class="name"><span>${esc(e.name)}</span><span>${cname(e.country)}</span></div><div class="val">${fmt(sm.value)}</div><div class="chg">${chg(pct, 2, "%")} <span class="muted" style="font-weight:normal">${sm.date}</span></div>${sparkline(e.series)}</div>`;
   }).join("");
   // 主要指標マトリクス
-  const cols = [["UNEMP", "失業率"], ["CPI", "物価(前年比)"], ["GDP", "実質GDP"], ["RATE", "政策金利"], ["10Y", "10年債利回り"]];
+  const cols = [["UNEMP", "失業率"], ["CPI", "物価(前年比)"], ["GDP", "実質GDP"], ["RATE", "政策金利"]];
   const mrows = CODES.filter(inCountry).map((c) => `<tr><td><b>${cname(c)}</b></td>${cols.map(([s]) => {
     const k = `${c}_${s}`, v = S.data.indicators[k], sm = v && summarize(v.series);
     if (!sm) return `<td class="n muted">-</td>`;
     return `<td class="n click" data-go="ind" data-k="${k}" style="cursor:pointer"><b>${fmt(sm.value, v.decimals)}</b>%<br><small>${chg(sm.change, v.decimals)} ・ ${periodLabel(sm.date, v.freq)}${staleMark(sm.date, v.freq)}</small></td>`;
-  }).join("")}</tr>`).join("");
+  }).join("")}${(() => {
+    const e = (S.data.bonds || {})[c], sm = e && summarize(e.series);
+    if (!sm) return '<td class="n muted">-</td>';
+    return `<td class="n click" data-go="bonds" data-k="${c}" style="cursor:pointer"><b>${fmt(sm.value, 3)}</b>%<br><small>${isDailySeries(e.series) ? chg(sm.change, 3) : "月次"} ・ ${sm.date}</small></td>`;
+  })()}</tr>`).join("");
   box.innerHTML = `
     <div class="card"><h2>為替 <small>現在値と過去2年の推移・クリックで詳細</small></h2><div class="grid">${tiles}</div></div>
-    <div class="card"><h2>主要経済指標 <small>各国の最新値・前回比/クリックでチャート</small></h2><div class="tbl"><table><thead><tr><th>国</th>${cols.map(([, n]) => `<th class="n">${n}</th>`).join("")}</tr></thead><tbody>${mrows}</tbody></table></div>
+    <div class="card"><h2>主要経済指標 <small>各国の最新値・前回比/クリックでチャート</small></h2><div class="tbl"><table><thead><tr><th>国</th>${cols.map(([, n]) => `<th class="n">${n}</th>`).join("")}<th class="n">10年債利回り</th></tr></thead><tbody>${mrows}</tbody></table></div>
       <p class="src">GDPは米国=前期比年率、中国=前年比、その他=前期比。フランス・ドイツの政策金利はECB預金ファシリティ金利。</p></div>
     <div class="grid2">
       <div class="card"><h2>株価指数</h2><div class="grid">${st || '<div class="empty">データなし</div>'}</div></div>
@@ -380,7 +430,7 @@ function bindRows(sel, key, rerender) {
 }
 
 /* ------------------------------------------------------------ 全体 */
-const RENDER = { overview: renderOverview, fx: renderFx, stocks: renderStocks, ind: renderInd, news: renderNews, status: renderStatus };
+const RENDER = { overview: renderOverview, fx: renderFx, stocks: renderStocks, ind: renderInd, bonds: renderBonds, news: renderNews, status: renderStatus };
 function render() { if (!S.data) return; charts.clear(); RENDER[S.tab](); }
 
 function setTab(t) {

@@ -133,8 +133,6 @@ INDICATORS = [
        [_dbn("FED/G17_IP_MAJOR_INDUSTRY_GROUPS/IP.B50001.S"), _fred("INDPRO")], "yoy"),
     _I("US_RATE", "US", "実効FF金利", "%", "D", True,
        [{"type": "nyfed"}, _dbn("FED/H15/RIFSPFF_N.B"), _fred("DFF")]),
-    _I("US_10Y", "US", "10年国債利回り", "%", "D", False,
-       [{"type": "merge", "parts": [_dbn("FED/H15/RIFLGFCY10_N.B"), {"type": "treasury"}]}, _fred("DGS10")]),
     # ---------------- 日本(総務省統計局・内閣府=DBnomics経由 / 日銀・財務省=直接)
     _I("JP_UNEMP", "JP", "完全失業率", "%", "M", True,
        [_dbn("STATJP/MIm/M.UR.B.PCT.SA"), _fred("LRUNTTTTJPM156S")], None, 1),
@@ -147,8 +145,6 @@ INDICATORS = [
         _dbn("OECD/DSD_NAMAIN1@DF_QNA/Q.Y.JPN.S1.S1.B1GQ._Z._Z._Z.PC.L.G1.T0102")], None, 1),
     _I("JP_RATE", "JP", "無担保コール翌日物(日銀)", "%", "D", True,
        [{"type": "boj", "db": "FM01", "code": "STRDCLUCON"}, _bis("JP")], None, 3),
-    _I("JP_10Y", "JP", "10年国債利回り(財務省)", "%", "D", False,
-       [{"type": "mof", "col": 10}, _fred("IRLTLT01JPM156N")], None, 3),
     # ---------------- イギリス(英国統計局・イングランド銀行=直接)
     _I("GB_UNEMP", "GB", "失業率", "%", "M", True,
        [_ons("employmentandlabourmarket/peoplenotinwork/unemployment/timeseries/mgsx/lms"),
@@ -161,29 +157,24 @@ INDICATORS = [
        [_ons("economy/economicoutputandproductivity/output/timeseries/k27y/diop")], None, 1),
     _I("GB_RATE", "GB", "政策金利(Bank Rate)", "%", "D", True,
        [{"type": "boe", "code": "IUDBEDR"}, _bis("GB")], None, 2),
-    _I("GB_10Y", "GB", "10年国債利回り(月平均)", "%", "M", False,
-       [{"type": "boe", "code": "IUMAMNPY"}, _fred("IRLTLT01GBM156N")]),
     # ---------------- フランス(Eurostat・ECB=直接)
     _I("FR_UNEMP", "FR", "失業率", "%", "M", True, [_eurostat_unemp("FR"), _fred("LRHUTTTTFRM156S")], None, 1),
     _I("FR_CPI", "FR", "HICP(前年比)", "%", "M", True, [{"type": "merge", "parts": [_eurostat_hicp("FR"), _eurostat_hicp18("FR")]}], None, 1),
     _I("FR_GDP", "FR", "実質GDP(前期比)", "%", "Q", True, [_eurostat_gdp("FR")], None, 1),
     _I("FR_INDPRO", "FR", "鉱工業生産(前年比)", "%", "M", False, [_eurostat_ip("FR")], "yoy", 1),
     _I("FR_RATE", "FR", "ECB預金ファシリティ金利(月末時点)", "%", "M", True, [ECB_DFR], "ffill_m"),
-    _I("FR_10Y", "FR", "10年国債利回り(月平均)", "%", "M", False, [_ecb10y("FR"), _fred("IRLTLT01FRM156N")]),
     # ---------------- ドイツ(Eurostat・ECB=直接)
     _I("DE_UNEMP", "DE", "失業率", "%", "M", True, [_eurostat_unemp("DE"), _fred("LRHUTTTTDEM156S")], None, 1),
     _I("DE_CPI", "DE", "HICP(前年比)", "%", "M", True, [{"type": "merge", "parts": [_eurostat_hicp("DE"), _eurostat_hicp18("DE")]}], None, 1),
     _I("DE_GDP", "DE", "実質GDP(前期比)", "%", "Q", True, [_eurostat_gdp("DE")], None, 1),
     _I("DE_INDPRO", "DE", "鉱工業生産(前年比)", "%", "M", False, [_eurostat_ip("DE")], "yoy", 1),
     _I("DE_RATE", "DE", "ECB預金ファシリティ金利(月末時点)", "%", "M", True, [ECB_DFR], "ffill_m"),
-    _I("DE_10Y", "DE", "10年国債利回り(月平均)", "%", "M", False, [_ecb10y("DE"), _fred("IRLTLT01DEM156N")]),
     # ---------------- オーストラリア(豪準備銀行の統計表=直接。元データは豪統計局)
     _I("AU_UNEMP", "AU", "失業率", "%", "M", True, [_rba("h5-data", "GLFSURSA"), _fred("LRUNTTTTAUM156S")], None, 1),
     _I("AU_CPI", "AU", "消費者物価指数(前年比)", "%", "Q", True, [_rba("g1-data", "GCPIAGYP")], None, 1),
     _I("AU_GDP", "AU", "実質GDP(前期比)", "%", "Q", True, [_rba("h1-data", "GGDPCVGDP")], "qoq", 1),
     _I("AU_RATE", "AU", "政策金利(キャッシュレート目標)", "%", "M", True,
        [_rba("f1.1-data", "FIRMMCRT"), _bis("AU")], None, 2),
-    _I("AU_10Y", "AU", "10年国債利回り", "%", "D", False, [_rba("f2-data", "FCMYGBAG10D")]),
     # ---------------- 中国(国家統計局の公表値=OECD・DBnomics経由 / 人民銀行の政策金利=BIS)
     _I("CN_CPI", "CN", "消費者物価指数(前年比)", "%", "M", True,
        [_oecd("OECD.SDD.TPS,DSD_PRICES@DF_PRICES_ALL,1.0", "CHN.M.N.CPI.PA._T.N.GY"),
@@ -195,4 +186,29 @@ INDICATORS = [
        [_oecd(QNA, "Q.Y.CHN.S1.S1.B1GQ._Z._Z._Z.PC.L.GY.T0102"),
         _dbn("OECD/DSD_NAMAIN1@DF_QNA/Q.Y.CHN.S1.S1.B1GQ._Z._Z._Z.PC.L.GY.T0102")], None, 1),
     _I("CN_RATE", "CN", "政策金利(LPR 1年)", "%", "M", True, [_bis("CN")], None, 2),
+]
+
+
+# ---- 国債(10年債利回り・日次)。配列の先頭から順に試し、最初に取得できたものを採用
+#   since を持つソースは長期履歴(過去20年)を取得する。Stooq は二次(予備)。
+SINCE_BOND = "2005-01-01"
+
+
+def _stooq(sym):
+    return {"type": "stooq", "symbol": sym}
+
+
+BONDS = [
+    # country, 名称, sources
+    ("JP", "日本 10年国債", [{"type": "mof", "col": 10, "since": SINCE_BOND}, _stooq("10jpy.b")]),
+    ("US", "米国 10年国債", [
+        {"type": "merge", "parts": [_dbn("FED/H15/RIFLGFCY10_N.B"), {"type": "treasury"}]},
+        {"type": "fred", "id": "DGS10", "since": SINCE_BOND}, _stooq("10usy.b")]),
+    ("GB", "英国 10年国債", [{"type": "boe", "code": "IUDMNPY", "since": "01/Jan/2005"}, _stooq("10gby.b")]),
+    ("FR", "フランス 10年国債", [_stooq("10fry.b"), {"type": "ecb", "key": "IRS/M.FR.L.L40.CI.0000.EUR.N.Z", "since": SINCE_BOND}]),
+    ("DE", "ドイツ 10年国債", [
+        {"type": "bundesbank", "key": "BBSIS/D.I.ZST.ZI.EUR.S1311.B.A604.R10XX.R.A.A._Z._Z.A", "since": SINCE_BOND},
+        _stooq("10dey.b"), {"type": "ecb", "key": "IRS/M.DE.L.L40.CI.0000.EUR.N.Z", "since": SINCE_BOND}]),
+    ("AU", "豪州 10年国債", [_rba("f2-data", "FCMYGBAG10D"), _stooq("10auy.b")]),
+    ("CN", "中国 10年国債", [_stooq("10cny.b")]),
 ]

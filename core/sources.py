@@ -178,13 +178,13 @@ def fetch_boj(db: str, code: str, since: str = "201401"):
 _ERA = {"M": 1867, "T": 1911, "S": 1925, "H": 1988, "R": 2018}
 
 
-def fetch_mof_jgb(col: int = 10):
+def fetch_mof_jgb(col: int = 10, since_year: int = 2014):
     """財務省 国債金利情報(全期間CSV)。和暦日付。col=10 は10年。"""
     raw = http_get("https://www.mof.go.jp/jgbs/reference/interest_rate/data/jgbcm_all.csv", timeout=60)
-    return parse_mof_jgb(raw.decode("cp932", "replace"), col)
+    return parse_mof_jgb(raw.decode("cp932", "replace"), col, since_year)
 
 
-def parse_mof_jgb(text: str, col: int = 10):
+def parse_mof_jgb(text: str, col: int = 10, since_year: int = 2014):
     out = []
     for r in csv.reader(io.StringIO(text)):
         if len(r) <= col:
@@ -193,7 +193,7 @@ def parse_mof_jgb(text: str, col: int = 10):
         if not m:
             continue
         y = _ERA[m.group(1)] + int(m.group(2))
-        if y < 2014:
+        if y < since_year:
             continue
         out.append((f"{y}-{int(m.group(3)):02d}-{int(m.group(4)):02d}", _num(r[col])))
     res = _clean(out)
@@ -551,6 +551,32 @@ def parse_feed(xml: bytes, limit: int = 25):
                           "time": dt.isoformat() if dt else ""})
     items.sort(key=lambda x: x["time"], reverse=True)
     return items[:limit]
+
+
+def fetch_bundesbank(key: str, since: str = "2005-01-01"):
+    """ドイツ連銀 時系列DB(CSV)。区切り文字・小数点が仕様で変わっても読めるよう緩く解釈する。"""
+    url = f"https://api.statistiken.bundesbank.de/rest/data/{key}?format=csv&startPeriod={since}&lang=en"
+    return parse_bundesbank_csv(http_text(url, timeout=60))
+
+
+def parse_bundesbank_csv(text: str):
+    lines = [l for l in text.splitlines() if l.strip()]
+    delim = ";" if lines and lines[0].count(";") >= lines[0].count(",") else ","
+    out = []
+    for cells in csv.reader(lines, delimiter=delim):
+        cells = [c.strip() for c in cells]
+        for i, c in enumerate(cells):
+            if re.fullmatch(r"\d{4}-\d{2}-\d{2}", c):
+                for v in cells[i + 1:]:
+                    n = _num(v.replace(",", ".") if delim == ";" else v)
+                    if n is not None:
+                        out.append((c, n))
+                        break
+                break
+    res = _clean(out)
+    if not res:
+        raise ValueError("Bundesbank: no data")
+    return res
 
 
 def fetch_feed(url: str, limit: int = 25):

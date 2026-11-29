@@ -19,15 +19,17 @@ from . import ffcal
 
 TTL_IND = 3 * 3600      # 経済指標は月次/四半期なので3時間キャッシュ
 TTL_FXHIST = 6 * 3600   # ECBの長期履歴は6時間キャッシュ
+TTL_BOND = 30 * 60      # 国債利回り(日次)は30分キャッシュ
 TTL_CAL = 30 * 60       # 経済指標カレンダーは30分キャッシュ(無料フィードへのアクセスを控えめに)
 CAL_STATUS = "経済指標カレンダー(Forex Factory)"
 KEEP_YEARS = 10
+BOND_YEARS = 20
 
 TIER = {"ecb": "一次(ECB)", "eurostat": "一次(Eurostat)", "boe": "一次(イングランド銀行)",
         "rba": "一次(豪準備銀行)", "ons": "一次(英国統計局)", "boj": "一次(日本銀行)", "mof": "一次(財務省)",
         "nyfed": "一次(NY連銀)", "oecd": "一次(OECD・各国統計局公表値)", "bls": "一次(米労働統計局)", "treasury": "一次(米財務省)", "merge": "一次(複数公式統計を連結)", "bis": "一次(BIS・各中銀公表値)",
         "dbnomics": "一次(DBnomics経由)", "dbnomics_multi": "一次(DBnomics経由)", "fred": "二次(FRED)",
-        "yahoo": "二次(Yahoo)", "stooq": "二次(Stooq)"}
+        "yahoo": "二次(Yahoo)", "stooq": "二次(Stooq)", "bundesbank": "一次(ドイツ連銀)"}
 
 
 def data_dir() -> str:
@@ -44,7 +46,7 @@ class Engine:
         # 本番(fetchers未指定)のみ実際に翻訳する。テストでは外部通信しない
         self.translate = translator or (tr.translate_titles if fetchers is None else (lambda titles: ({}, "翻訳なし")))
         self.lock = threading.Lock()
-        self.data = {"fx": {}, "stocks": {}, "ind": {}, "news": [], "status": {}, "calendar": None,
+        self.data = {"fx": {}, "stocks": {}, "ind": {}, "bonds": {}, "news": [], "status": {}, "calendar": None,
                      "updated": None, "fx_hist_time": 0}
         self._load()
 
@@ -138,16 +140,17 @@ class Engine:
 
     def _fetch_source(self, s):
         t = s["type"]
+        kw = {"since": s["since"]} if "since" in s else {}      # 長期履歴が必要なソースだけ開始時期を渡す
         if t == "fred":
-            return self.f.fetch_fred(s["id"])
+            return self.f.fetch_fred(s["id"], **kw)
         if t == "dbnomics":
             return self.f.fetch_dbnomics(s["id"])
         if t == "eurostat":
             return self.f.fetch_eurostat(s["dataset"], s["params"])
         if t == "ecb":
-            return self.f.fetch_ecb(s["key"])
+            return self.f.fetch_ecb(s["key"], **kw)
         if t == "boe":
-            return self.f.fetch_boe(s["code"])
+            return self.f.fetch_boe(s["code"], **kw)
         if t == "rba":
             return self.f.fetch_rba(s["table"], s["series"])
         if t == "ons":
@@ -155,7 +158,13 @@ class Engine:
         if t == "boj":
             return self.f.fetch_boj(s["db"], s["code"])
         if t == "mof":
+            if "since" in s:
+                return self.f.fetch_mof_jgb(s.get("col", 10), int(s["since"][:4]))
             return self.f.fetch_mof_jgb(s.get("col", 10))
+        if t == "stooq":
+            return self.f.fetch_stooq(s["symbol"])
+        if t == "bundesbank":
+            return self.f.fetch_bundesbank(s["key"], **kw)
         if t == "nyfed":
             return self.f.fetch_nyfed_effr()
         if t == "bis":
@@ -214,6 +223,35 @@ class Engine:
             except Exception as e:  # noqa: BLE001
                 errs.append(f"{s['type']}:{e!r}")
         self._status(f"指標:{cat.COUNTRIES[ind['country']]} {ind['name']}", False, " | ".join(errs))
+
+    def job_bond(self, item, force=False):
+        """10年国債利回り(日次)。過去20年分。直近約1年は日次、それより前は週次に間引いて保存する"""
+        cc, name, sources = item
+        cur = self.data["bonds"].get(cc)
+        sig = hashlib.md5(json.dumps(sources, sort_keys=True).encode()).hexdigest()[:10]
+        if (cur and not force and time.time() - cur.get("fetched", 0) < TTL_BOND and cur.get("series")
+                and cur.get("sig") == sig):
+            return
+        errs = []
+        for s in sources:
+            try:
+                raw = self._retry(lambda s=s: self._fetch_source(s))
+                series = an.compact_long(an.cut_years(sorted(raw), BOND_YEARS))
+                if not series:
+                    raise ValueError("データなし")
+                tier = TIER[s["type"]]
+                if s["type"] == "merge":
+                    tier = " + ".join(dict.fromkeys(TIER[p["type"]] for p in s["parts"]))
+                with self.lock:
+                    self.data["bonds"][cc] = {
+                        "series": series, "src": tier, "country": cc, "name": name,
+                        "src_id": s.get("id") or s.get("key") or s.get("code") or s.get("symbol") or s.get("series") or s["type"],
+                        "fetched": time.time(), "fallback_used": s is not sources[0], "sig": sig}
+                self._status(f"国債:{name}", True, f"{tier} / 最新 {series[-1][0]}")
+                return
+            except Exception as e:  # noqa: BLE001
+                errs.append(f"{s['type']}:{e!r}")
+        self._status(f"国債:{name}", False, " | ".join(errs))
 
     def job_news(self):
         items = []
@@ -331,6 +369,7 @@ class Engine:
     def refresh(self, force=False, progress=None):
         jobs = [("fx", lambda: self.job_fx(force)), ("news", self.job_news), ("calendar", self.job_calendar)]
         jobs += [(f"stock:{i[0]}", lambda i=i: self.job_stock(i)) for i in cat.INDICES]
+        jobs += [(f"bond:{b[0]}", lambda b=b: self.job_bond(b, force)) for b in cat.BONDS]
         jobs += [(f"ind:{i['id']}", lambda i=i: self.job_indicator(i, force)) for i in cat.INDICATORS]
         done = 0
         with ThreadPoolExecutor(max_workers=8) as ex:

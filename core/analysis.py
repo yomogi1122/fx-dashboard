@@ -42,6 +42,21 @@ def cut_years(series, years: int, ref: date | None = None):
     return [(d, v) for d, v in series if d >= s]
 
 
+def compact_long(series, keep_days: int = 400, ref: date | None = None):
+    """長期の日次系列を軽量化する。直近 keep_days 日は日次のまま、それより古い分は週ごとの最終値にする。"""
+    ref = ref or date.today()
+    edge = (ref - timedelta(days=keep_days)).isoformat()
+    old, weekly = [], {}
+    for d, v in series:
+        if d >= edge:
+            old.append((d, v))
+            continue
+        y, m, dd = int(d[:4]), int(d[5:7]), int(d[8:10])
+        iso = date(y, m, dd).isocalendar()
+        weekly[(iso[0], iso[1])] = (d, v)
+    return sorted(weekly.values()) + old
+
+
 def summarize(series):
     """最新・前回・2年前・2年レンジ"""
     if not series:

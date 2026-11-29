@@ -25,6 +25,7 @@
     <button data-tab="fx">為替</button>
     <button data-tab="stocks">株価指数</button>
     <button data-tab="ind">経済指標</button>
+    <button data-tab="bonds">国債</button>
     <button data-tab="news">中銀・市場ニュース</button>
     <button data-tab="status">データ取得状況</button>
   </nav>
@@ -57,6 +58,15 @@
     <div class="split">
       <div id="ind-tables"></div>
       <div class="card detail sticky" id="ind-detail"></div>
+    </div>
+  </section>
+
+  <section id="tab-bonds" class="tab">
+    <div class="card"><h2>各国の10年国債利回り <small>行をクリックで下のチャートを切り替え</small></h2><div class="tbl" id="bond-table"></div></div>
+    <div class="card"><h2>過去20日間の利回り <small>各国の直近20営業日(新しい順)</small></h2><div class="tbl" id="bond-days"></div></div>
+    <div class="grid2">
+      <div class="card" id="bond-c20"></div>
+      <div class="card" id="bond-c1"></div>
     </div>
   </section>
 

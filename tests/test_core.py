@@ -1,4 +1,5 @@
 import json, os, sys, tempfile, time
+from datetime import date, timedelta
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from core import sources as s, analysis as an, catalog as cat
 from core.engine import Engine
@@ -118,14 +119,16 @@ class Fake:
                 (("2026-11-20", 148.0), ("2026-11-23", 149.0), ("2026-11-24", 150.0))]
         return bars, {"regularMarketPrice": 150.0, "chartPreviousClose": 149.0}
     def fetch_stooq(self, sym): return [("2020-01-02", 5.0), (time.strftime("%Y-%m-%d"), 6.0)]
-    def fetch_fred(self, i):
+    def fetch_fred(self, i, since=None):
         if i == "INDPRO": raise RuntimeError("boom")
         return mk(140, v=100)
     def fetch_dbnomics(self, i): raise RuntimeError("404")
     def fetch_eurostat(self, d, p): return mk(140, v=5, inc=0.01)
-    def fetch_ecb(self, k): return mk(140, v=2, inc=0.01)
-    def fetch_boe(self, c): raise RuntimeError("blocked")
+    def fetch_ecb(self, k, since=None): return mk(140, v=2, inc=0.01)
+    def fetch_boe(self, c, since=None): raise RuntimeError("blocked")
     def fetch_rba(self, t, i): return mk(140, v=3, inc=0.01)
+    def fetch_mof_jgb(self, col=10, since_year=2014): return [("2020-01-06", 0.0), (time.strftime("%Y-%m-%d"), 1.0)]
+    def fetch_bundesbank(self, k, since=None): raise RuntimeError("bb down")
     def fetch_feed(self, u): return [{"title": "T " + u, "link": u, "time": "2024-09-01T00:00:00+00:00"}]
     def fetch_bis_cbpol(self, cc): return mk(140, v=1, inc=0.01)
     def fetch_html_links(self, u, m): return [{"title": "PBoC", "link": "http://p", "time": ""}]
@@ -147,6 +150,26 @@ def test_engine_fallback_and_status():
     assert len(d["news"]) > 5 and d["updated"]
     e2 = Engine(path=p, fetchers=Fake())                              # キャッシュ復元
     assert e2.data["ind"]["FR_UNEMP"]["series"]
+
+def test_bonds():
+    p = os.path.join(tempfile.mkdtemp(), "c.json")
+    e = Engine(path=p, fetchers=Fake())
+    e.refresh(force=True)
+    b = e.data["bonds"]
+    assert set(b) == {c for c, _, _ in cat.BONDS}
+    assert b["JP"]["src"].startswith("一次(財務省)") and not b["JP"]["fallback_used"]
+    assert b["DE"]["src"].startswith("二次(Stooq)") and b["DE"]["fallback_used"]      # ドイツ連銀失敗→Stooq
+    assert b["CN"]["series"][-1][1] == 6.0
+    assert not any(k.endswith("_10Y") for k in e.data["ind"])                          # 経済指標からは移動済み
+    # 週次への間引き: 古い日次は週ごとの最終値、直近は日次のまま
+    ref = date(2026, 11, 29)
+    ser = [((ref - timedelta(days=i)).isoformat(), float(i)) for i in range(800, -1, -1)]
+    c = an.compact_long(ser, 400, ref)
+    assert len(c) < 400 + 60 and c[-1] == ser[-1] and [d for d, _ in c] == sorted(d for d, _ in c)
+    assert sum(1 for d, _ in c if d >= (ref - timedelta(days=400)).isoformat()) == 401
+    # ドイツ連銀CSVの緩い解釈
+    assert s.parse_bundesbank_csv("K;U;D;V\nX;P;2025-01-02;2,31\n") == [("2025-01-02", 2.31)]
+    assert s.parse_mof_jgb("H17.1.4,0,0,0,0,0,0,0,0,0,1.3\n", 10, 2005)[0][0] == "2005-01-04"
 
 def test_catalog_integrity():
     ids = [i["id"] for i in cat.INDICATORS]
