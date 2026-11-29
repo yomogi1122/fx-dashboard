@@ -23,6 +23,13 @@ for u in sys.argv[1:]:
         if j:
             for d in j["results"]["docs"]:
                 print(f'{d.get("provider_code")}/{d.get("code")} | {d.get("name","")[:90]} | n={d.get("nb_matching_series")}')
+    elif u.startswith("DSL:"):
+        prov, _, kw = u[4:].partition("|")
+        j = js(f"https://api.db.nomics.world/v22/datasets/{prov}?limit=1000")
+        if j:
+            for d in j["datasets"]["docs"]:
+                if not kw or all(k.lower() in (d["code"] + " " + d.get("name", "")).lower() for k in kw.split("+")):
+                    print(f'{prov}/{d["code"]} | {d.get("name","")[:100]} | {d.get("nb_series")}')
     elif u.startswith("DBS:"):
         path, _, q = u[4:].partition("|")
         j = js(f"https://api.db.nomics.world/v22/series/{path}?limit=15&q=" + urllib.parse.quote(q.replace("+", " ")))
