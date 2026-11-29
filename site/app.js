@@ -1,7 +1,7 @@
 /* FX・経済指標ダッシュボード — フロントエンド(依存ライブラリなし) */
 "use strict";
 
-const REFRESH_MS = 60 * 1000;   // 1分ごとに data.json を確認(サーバー側の更新は約5分ごと)
+const REFRESH_MS = 5 * 60 * 1000;   // 5分ごとに data.json を確認(サーバー側の更新も約5分ごと)
 const DATA_URL = "data/data.json";
 const CODES = ["JP", "US", "GB", "FR", "DE", "AU", "CN"];
 const EU_MEMBERS = ["FR", "DE"];
@@ -60,6 +60,9 @@ function inCountry(cc) {
   return cc === "EU" && EU_MEMBERS.includes(S.country);
 }
 function fxPairCountries(pair) { return pair.split("/").map((c) => S.data.fx_country[c]); }
+const CUR_JA = { USD: "米ドル", JPY: "円", EUR: "ユーロ", GBP: "英ポンド", AUD: "豪ドル", CNY: "人民元" };
+const pairName = (p) => p.split("/").map((c) => CUR_JA[c] || c).join("/");                      // USD/JPY -> 米ドル/円
+const pairHtml = (p) => `<span title="${esc(p)}">${esc(pairName(p))}</span>`;
 const fxDec = (pair) => (pair.endsWith("JPY") ? 3 : 4);
 function srcBadge(src) {
   if (!src) return "";
@@ -212,12 +215,12 @@ function fxRows() {
 function renderFx() {
   const rows = fxRows();
   $("#fx-table").innerHTML = `<table><thead><tr><th>通貨ペア</th><th class="n">現在値</th><th class="n">前日比</th><th class="n">ECB参照</th><th>参照日</th><th class="n">2年前</th><th class="n">2年高値</th><th class="n">2年安値</th></tr></thead><tbody>${
-    rows.map((r) => `<tr class="click ${S.sel.fx === r.p ? "sel" : ""}" data-k="${r.p}"><td><b>${r.p}</b></td><td class="n"><b>${fmt(r.last, r.dec)}</b></td><td class="n">${chg(r.d, r.dec)}<br><small>${r.pct != null ? fmt(r.pct, 2, true) + "%" : ""}</small></td><td class="n">${fmt(r.sm?.value, r.dec)}</td><td>${r.sm?.date ?? "-"}</td><td class="n">${fmt(r.sm?.ago2y, r.dec)}</td><td class="n">${fmt(r.sm?.max2y, r.dec)}</td><td class="n">${fmt(r.sm?.min2y, r.dec)}</td></tr>`).join("")
+    rows.map((r) => `<tr class="click ${S.sel.fx === r.p ? "sel" : ""}" data-k="${r.p}"><td><b>${pairHtml(r.p)}</b></td><td class="n"><b>${fmt(r.last, r.dec)}</b></td><td class="n">${chg(r.d, r.dec)}<br><small>${r.pct != null ? fmt(r.pct, 2, true) + "%" : ""}</small></td><td class="n">${fmt(r.sm?.value, r.dec)}</td><td>${r.sm?.date ?? "-"}</td><td class="n">${fmt(r.sm?.ago2y, r.dec)}</td><td class="n">${fmt(r.sm?.max2y, r.dec)}</td><td class="n">${fmt(r.sm?.min2y, r.dec)}</td></tr>`).join("")
   }</tbody></table><p class="src">現在値=Yahoo Finance(参考・二次)/ ECB参照=欧州中央銀行の日次参照レート(一次、毎営業日16:00 CET)。クロス円はユーロ基準レートから算出。</p>`;
   bindRows("#fx-table", "fx", renderFx);
   if (!rows.find((r) => r.p === S.sel.fx) && rows.length) S.sel.fx = rows[0].p;
   const e = S.data.fx[S.sel.fx] || {};
-  detailPanel($("#fx-detail"), "fx", { title: `${S.sel.fx}(ECB日次参照レート)`, series: e.series || [], dec: fxDec(S.sel.fx), unit: "", freq: "D", allow10: true, src: e.src });
+  detailPanel($("#fx-detail"), "fx", { title: `${pairName(S.sel.fx)}(ECB日次参照レート)`, series: e.series || [], dec: fxDec(S.sel.fx), unit: "", freq: "D", allow10: true, src: e.src });
 }
 
 function renderStocks() {
@@ -274,7 +277,7 @@ function renderInd() {
     if (!inCountry(v.country) || (S.impOnly && !v.important)) continue;
     (byC[v.country] ||= []).push([k, v]);
   }
-  $("#ind-tables").innerHTML = (S.country === "ALL" ? calendarHtml() : "") + CODES.filter((c) => byC[c]).map((c) => `<div class="card"><h3 class="country-h"><span class="cc">${c}</span>${cname(c)}</h3><div class="tbl"><table><thead><tr><th>指標</th><th class="n">最新値</th><th class="n">前回</th><th class="n">変化</th><th>対象期間</th><th class="n">2年前</th><th>2年の推移</th><th>取得元</th></tr></thead><tbody>${
+  $("#ind-tables").innerHTML = (S.country === "ALL" ? calendarHtml() : "") + CODES.filter((c) => byC[c]).map((c) => `<div class="card"><h3 class="country-h"><span class="cc">${cname(c)}</span></h3><div class="tbl"><table><thead><tr><th>指標</th><th class="n">最新値</th><th class="n">前回</th><th class="n">変化</th><th>対象期間</th><th class="n">2年前</th><th>2年の推移</th><th>取得元</th></tr></thead><tbody>${
     byC[c].map(([k, v]) => {
       const sm = summarize(v.series), dec = v.decimals;
       const nm = `${v.important ? '<span class="star" title="重要指標(10年表示あり)">★</span> ' : ""}${esc(v.name)}`;
@@ -312,7 +315,7 @@ function newsHtml(items) {
     const orig = n.mt && n.title_ja && n.title_ja !== n.title ? `<div class="orig">原文: ${esc(n.title)}</div>` : "";
     const mark = n.mt ? ' <span class="badge" title="機械翻訳です。正確な内容は原文(リンク先)で確認してください">機械翻訳</span>'
       : untranslated ? ' <span class="badge stale" title="翻訳できなかったため原文のまま表示しています">原文のまま</span>' : "";
-    return `<div class="item"><div class="t">${newsTime(n.time)}</div><a class="title" href="${esc(n.link)}" target="_blank" rel="noopener">${esc(ja)}</a>${orig}<div class="by"><span class="cc">${esc(n.country)}</span> ${esc(n.source)} <span class="badge ${n.tier === "一次" ? "p1" : ""}">${esc(n.tier)}</span>${mark}</div></div>`;
+    return `<div class="item"><div class="t">${newsTime(n.time)}</div><a class="title" href="${esc(n.link)}" target="_blank" rel="noopener">${esc(ja)}</a>${orig}<div class="by"><span class="cc">${esc(cname(n.country))}</span> ${esc(n.source)} <span class="badge ${n.tier === "一次" ? "p1" : ""}">${esc(n.tier)}</span>${mark}</div></div>`;
   }).join("") || '<div class="empty">該当するニュースがありません</div>';
 }
 function renderNews() { $("#news-list").innerHTML = newsHtml(newsItems(300)); }
@@ -329,7 +332,7 @@ function renderStatus() {
 function renderOverview() {
   const box = $("#tab-overview");
   const fx = fxRows();
-  const tiles = fx.map((r) => `<div class="tile" data-go="fx" data-k="${r.p}"><div class="name"><span>${r.p}</span><span>過去2年</span></div><div class="val">${fmt(r.last, r.dec)}</div><div class="chg">${chg(r.d, r.dec)} ${r.pct != null ? `<span class="${dir(r.pct)}">(${fmt(r.pct, 2, true)}%)</span>` : ""}</div>${sparkline(r.e.series)}</div>`).join("");
+  const tiles = fx.map((r) => `<div class="tile" data-go="fx" data-k="${r.p}"><div class="name"><span>${pairHtml(r.p)}</span><span>過去2年</span></div><div class="val">${fmt(r.last, r.dec)}</div><div class="chg">${chg(r.d, r.dec)} ${r.pct != null ? `<span class="${dir(r.pct)}">(${fmt(r.pct, 2, true)}%)</span>` : ""}</div>${sparkline(r.e.series)}</div>`).join("");
   const st = Object.entries(S.data.stocks).filter(([, e]) => inCountry(e.country)).map(([k, e]) => {
     const sm = summarize(e.series); if (!sm) return "";
     const pct = sm.prev ? (sm.change / sm.prev) * 100 : null;
@@ -337,7 +340,7 @@ function renderOverview() {
   }).join("");
   // 主要指標マトリクス
   const cols = [["UNEMP", "失業率"], ["CPI", "物価(前年比)"], ["GDP", "実質GDP"], ["RATE", "政策金利"], ["10Y", "10年債利回り"]];
-  const mrows = CODES.filter(inCountry).map((c) => `<tr><td><span class="cc">${c}</span> ${cname(c)}</td>${cols.map(([s]) => {
+  const mrows = CODES.filter(inCountry).map((c) => `<tr><td><b>${cname(c)}</b></td>${cols.map(([s]) => {
     const k = `${c}_${s}`, v = S.data.indicators[k], sm = v && summarize(v.series);
     if (!sm) return `<td class="n muted">-</td>`;
     return `<td class="n click" data-go="ind" data-k="${k}" style="cursor:pointer"><b>${fmt(sm.value, v.decimals)}</b>%<br><small>${chg(sm.change, v.decimals)} ・ ${periodLabel(sm.date, v.freq)}${staleMark(sm.date, v.freq)}</small></td>`;

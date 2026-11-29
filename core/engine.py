@@ -240,7 +240,8 @@ class Engine:
 
         with ThreadPoolExecutor(max_workers=6) as ex:
             futs = [ex.submit(one, c, n, k, u, "一次") for c, n, k, u in cat.NEWS_FEEDS]
-            futs += [ex.submit(one, c, f"株式({sym})", "rss", cat.STOCK_NEWS_URL.format(sym=sym), "二次")
+            idx_name = {i[3]: i[2] for i in cat.INDICES}
+            futs += [ex.submit(one, c, f"株式ニュース({idx_name.get(sym, sym)})", "rss", cat.STOCK_NEWS_URL.format(sym=sym), "二次")
                      for c, sym in cat.STOCK_NEWS_SYMBOLS]
             for f in as_completed(futs):
                 items += f.result()
