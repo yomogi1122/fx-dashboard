@@ -120,15 +120,15 @@ def _bis(cc):
 
 INDICATORS = [
     # ---------------- アメリカ(BLS・BEA・FRB=DBnomics経由 / NY連銀=直接)
-    _I("US_UNEMP", "US", "失業率", "%", "M", True, [{"type": "bls", "id": "LNS14000000"}, _dbn("BLS/ln/LNS14000000")]),
+    _I("US_UNEMP", "US", "失業率", "%", "M", True, [{"type": "bls", "id": "LNS14000000"}, _dbn("BLS/ln/LNS14000000")], None, 1),
     _I("US_NFP", "US", "非農業部門雇用者数(前月差)", "千人", "M", True,
        [{"type": "bls", "id": "CES0000000001"}, _dbn("BLS/ce/CES0000000001")], "diff", 0),
     _I("US_CPI", "US", "消費者物価指数(前年比)", "%", "M", True,
-       [{"type": "bls", "id": "CUSR0000SA0"}, _dbn("BLS/cu/CUSR0000SA0")], "yoy"),
+       [{"type": "bls", "id": "CUUR0000SA0"}, _dbn("BLS/cu/CUUR0000SA0")], "yoy", 1),
     _I("US_CORECPI", "US", "コアCPI(前年比)", "%", "M", True,
-       [{"type": "bls", "id": "CUSR0000SA0L1E"}, _dbn("BLS/cu/CUSR0000SA0L1E")], "yoy"),
+       [{"type": "bls", "id": "CUUR0000SA0L1E"}, _dbn("BLS/cu/CUUR0000SA0L1E")], "yoy", 1),
     _I("US_GDP", "US", "実質GDP(前期比年率)", "%", "Q", True,
-       [_dbn("BEA/NIPA-T10101/A191RL-Q"), _fred("A191RL1Q225SBEA")]),
+       [_dbn("BEA/NIPA-T10101/A191RL-Q"), _fred("A191RL1Q225SBEA")], None, 1),
     _I("US_INDPRO", "US", "鉱工業生産(前年比)", "%", "M", False,
        [_dbn("FED/G17_IP_MAJOR_INDUSTRY_GROUPS/IP.B50001.S"), _fred("INDPRO")], "yoy"),
     _I("US_RATE", "US", "実効FF金利", "%", "D", True,

@@ -119,7 +119,7 @@ function drawChart(el, series, opt) {
   for (const v of niceTicks(lo, hi)) {
     if (v < lo || v > hi) continue;
     s += `<line class="gridl" x1="${L}" x2="${W - R}" y1="${Y(v)}" y2="${Y(v)}"/>`;
-    s += `<text class="axis" x="${L - 8}" y="${Y(v) + 4}" text-anchor="end">${fmt(v, Math.abs(hi - lo) < 1 ? Math.max(dec, 2) : Math.min(dec, 2))}</text>`;
+    s += `<text class="axis" x="${L - 8}" y="${Y(v) + 4}" text-anchor="end">${fmt(v, Math.abs(hi) >= 1000 ? 0 : Math.abs(hi - lo) < 1 ? Math.max(dec, 2) : Math.min(dec, 2))}</text>`;
   }
   if (lo < 0 && hi > 0) s += `<line class="zero" x1="${L}" x2="${W - R}" y1="${Y(0)}" y2="${Y(0)}"/>`;
   // x軸:年ごと(期間が短ければ四半期ごと)
@@ -147,7 +147,7 @@ function drawChart(el, series, opt) {
   el.innerHTML = s;
   const svg = el.firstChild, hit = svg.querySelector(".hit"), cx = svg.getElementById("cx" + opt.id), cd = svg.getElementById("cd" + opt.id);
   const xs = data.map((p) => X(p[0]));
-  hit.addEventListener("mousemove", (e) => {
+  hit.addEventListener("pointermove", (e) => {
     const r = svg.getBoundingClientRect(), mx = ((e.clientX - r.left) / r.width) * W;
     let lo2 = 0, hi2 = xs.length - 1;
     while (hi2 - lo2 > 1) { const m = (lo2 + hi2) >> 1; xs[m] < mx ? (lo2 = m) : (hi2 = m); }
@@ -157,7 +157,7 @@ function drawChart(el, series, opt) {
     const pv = i > 0 ? data[i][1] - data[i - 1][1] : null;
     showTip(e, `${periodLabel(data[i][0], freq)}<br><b>${fmt(data[i][1], dec)}</b> ${esc(unit)}${pv !== null && freq !== "D" ? `<br>前回比 ${chg(pv, dec)}` : ""}`);
   });
-  hit.addEventListener("mouseleave", () => { hideTip(); cx.setAttribute("x1", -10); cx.setAttribute("x2", -10); cd.setAttribute("cx", -10); });
+  hit.addEventListener("pointerleave", () => { hideTip(); cx.setAttribute("x1", -10); cx.setAttribute("x2", -10); cd.setAttribute("cx", -10); });
 }
 
 function sparkline(series) {
@@ -451,9 +451,11 @@ function renderOverview() {
       <div class="card"><h2>株価指数</h2><div class="grid">${st || '<div class="empty">データなし</div>'}</div></div>
       <div class="card"><h2>最新の中銀・市場ニュース <small><a href="#" data-go="news">すべて見る</a></small></h2><div class="news">${newsHtml(newsItems(12))}</div></div>
     </div>`;
-  box.querySelectorAll("[data-go]").forEach((el) => el.addEventListener("click", (ev) => {
-    ev.preventDefault(); const t = el.dataset.go; if (el.dataset.k) S.sel[t] = el.dataset.k; setTab(t);
-  }));
+  box.querySelectorAll("[data-go]").forEach((el) => {
+    const go = (ev) => { ev.preventDefault(); const t = el.dataset.go; if (el.dataset.k) S.sel[t] = el.dataset.k; setTab(t); };
+    if (el.tagName !== "A") { el.tabIndex = 0; el.setAttribute("role", "button"); el.addEventListener("keydown", (ev) => { if (ev.key === "Enter" || ev.key === " ") go(ev); }); }
+    el.addEventListener("click", go);
+  });
 }
 
 function bindRows(sel, key, rerender) {
@@ -471,15 +473,23 @@ function render() {
   if (!S.data) return;
   charts.clear();
   S.renderFailed = false;
+  const opened = [...document.querySelectorAll(".tab.on details")].map((d) => d.open);
+  const fa = document.activeElement, fkey = fa && fa !== document.body ? (fa.id ? "#" + fa.id : fa.closest && fa.closest("tr[data-k]") ? `tr[data-k="${fa.closest("tr[data-k]").dataset.k}"]` : null) : null;
   try { RENDER[S.tab](); $("#render-err")?.setAttribute("hidden", ""); }
   catch (e) {
     S.renderFailed = true; console.error(e);
     const el = $("#render-err"); if (el) { el.hidden = false; el.textContent = "このタブの表示中にエラーが発生しました(" + e.message + ")。データの一部が欠けている可能性があります。次回の更新で直ることがあります。"; }
+  } finally {
+    document.querySelectorAll(".tab.on details").forEach((d, i) => { if (opened[i]) d.open = true; });
+    if (fkey) { try { document.querySelector(".tab.on " + fkey)?.focus({ preventScroll: true }); } catch { /* ignore */ } }
   }
 }
 function normalize(js) {
   for (const k of ["fx", "stocks", "indicators", "bonds", "curves", "cot", "markets", "status"]) if (!js[k] || typeof js[k] !== "object") js[k] = {};
-  for (const k of ["news", "calendar", "meetings"]) if (!Array.isArray(js[k])) js[k] = [];
+  for (const k of ["news", "meetings", "fx_pairs"]) if (!Array.isArray(js[k])) js[k] = [];
+  if (!js.calendar || typeof js.calendar !== "object" || Array.isArray(js.calendar)) js.calendar = null;
+  if (!js.countries || typeof js.countries !== "object") js.countries = {};
+  if (!js.fx_country || typeof js.fx_country !== "object") js.fx_country = {};
   return js;
 }
 

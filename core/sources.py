@@ -83,6 +83,11 @@ def parse_period(s: str) -> str | None:
     return None
 
 
+def _today_jst():
+    from core.analysis import today_jst
+    return today_jst()
+
+
 def _num(x):
     try:
         v = float(x)
@@ -205,7 +210,7 @@ def parse_mof_jgb(text: str, col: int = 10, since_year: int = 2014):
 def fetch_nyfed_effr(since: str = "2014-01-01"):
     """ニューヨーク連銀 実効FF金利(EFFR)。"""
     url = ("https://markets.newyorkfed.org/api/rates/unsecured/effr/search.json?"
-           f"startDate={since}&endDate={date.today().isoformat()}")
+           f"startDate={since}&endDate={_today_jst().isoformat()}")
     js = json.loads(http_text(url, timeout=60))
     res = _clean([(r.get("effectiveDate"), _num(r.get("percentRate"))) for r in js.get("refRates", [])])
     if not res:
@@ -214,24 +219,26 @@ def fetch_nyfed_effr(since: str = "2014-01-01"):
 
 
 _BLS_CACHE = {"t": 0.0, "data": {}}
-BLS_SERIES = ["LNS14000000", "CES0000000001", "CUSR0000SA0", "CUSR0000SA0L1E"]
+_BLS_LOCK = __import__("threading").Lock()
+BLS_SERIES = ["LNS14000000", "CES0000000001", "CUUR0000SA0", "CUUR0000SA0L1E"]
 
 
 def fetch_bls(series_id: str):
     """米労働統計局(BLS)公式API v1(キー不要。1日の回数制限があるため全系列を1回でまとめて取得)。"""
     import time as _t
-    if _t.time() - _BLS_CACHE["t"] > 600 or series_id not in _BLS_CACHE["data"]:
-        ids = sorted(set(BLS_SERIES + [series_id]))
-        end = date.today().year
-        body = json.dumps({"seriesid": ids, "startyear": str(end - 9), "endyear": str(end)}).encode()
-        req = urllib.request.Request("https://api.bls.gov/publicAPI/v1/timeseries/data/", data=body,
-                                     headers={"User-Agent": UA, "Content-Type": "application/json"})
-        with urllib.request.urlopen(req, timeout=TIMEOUT, context=ssl.create_default_context()) as r:
-            js = json.loads(r.read().decode("utf-8"))
-        if js.get("status") != "REQUEST_SUCCEEDED":
-            raise ValueError(f"BLS: {js.get('status')} {js.get('message')}")
-        _BLS_CACHE["data"] = {x["seriesID"]: parse_bls_series(x) for x in js["Results"]["series"]}
-        _BLS_CACHE["t"] = _t.time()
+    with _BLS_LOCK:   # 4指標が同時に走っても1回しか POST しない(1日の回数制限対策)
+        if _t.time() - _BLS_CACHE["t"] > 600 or series_id not in _BLS_CACHE["data"]:
+            ids = sorted(set(BLS_SERIES + [series_id]))
+            end = _today_jst().year
+            body = json.dumps({"seriesid": ids, "startyear": str(end - 9), "endyear": str(end)}).encode()
+            req = urllib.request.Request("https://api.bls.gov/publicAPI/v1/timeseries/data/", data=body,
+                                         headers={"User-Agent": UA, "Content-Type": "application/json"})
+            with urllib.request.urlopen(req, timeout=TIMEOUT, context=ssl.create_default_context()) as r:
+                js = json.loads(r.read().decode("utf-8"))
+            if js.get("status") != "REQUEST_SUCCEEDED":
+                raise ValueError(f"BLS: {js.get('status')} {js.get('message')}")
+            _BLS_CACHE["data"] = {x["seriesID"]: parse_bls_series(x) for x in js["Results"]["series"]}
+            _BLS_CACHE["t"] = _t.time()
     res = _BLS_CACHE["data"].get(series_id) or []
     if not res:
         raise ValueError("BLS: no data")
@@ -250,7 +257,7 @@ def parse_bls_series(x: dict):
 def fetch_treasury_10y(months: int = 3):
     """米財務省 日次イールドカーブ(直近数か月)。長期履歴はFRB H.15と連結して使う。"""
     out = []
-    d = date.today().replace(day=1)
+    d = _today_jst().replace(day=1)
     for _ in range(months):
         url = ("https://home.treasury.gov/resource-center/data-chart-center/interest-rates/pages/xml?"
                f"data=daily_treasury_yield_curve&field_tdr_date_value_month={d.year}{d.month:02d}")
@@ -610,7 +617,7 @@ def parse_treasury_curve(xml: bytes):
 
 def fetch_treasury_curve(months: int = 14):
     out = []
-    d = date.today().replace(day=1)
+    d = _today_jst().replace(day=1)
     for _ in range(months):
         url = ("https://home.treasury.gov/resource-center/data-chart-center/interest-rates/pages/xml?"
                f"data=daily_treasury_yield_curve&field_tdr_date_value_month={d.year}{d.month:02d}")
@@ -643,7 +650,8 @@ def parse_mof_curve(text: str, since_year: int = 2025):
     return sorted(out.items())
 
 
-def fetch_mof_curve(since_year: int = 2025):
+def fetch_mof_curve(since_year: int | None = None):
+    since_year = since_year or (_today_jst().year - 2)
     raw = http_get("https://www.mof.go.jp/jgbs/reference/interest_rate/data/jgbcm_all.csv", timeout=60)
     return parse_mof_curve(raw.decode("cp932", "replace"), since_year)
 
@@ -699,4 +707,4 @@ def fetch_ff_calendar():
 
 
 def today() -> str:
-    return date.today().isoformat()
+    return _today_jst().isoformat()

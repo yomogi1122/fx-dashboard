@@ -1,7 +1,12 @@
 """時系列の変換・期間切り出し。"""
 from __future__ import annotations
 
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
+
+
+def today_jst() -> date:
+    """実行環境(UTC)に依らず日本時間の今日を返す"""
+    return datetime.now(timezone(timedelta(hours=9))).date()
 
 
 def _step(freq: str) -> int:
@@ -42,11 +47,11 @@ def transform(series, kind, freq):
 
 
 def cut_years(series, years: int, ref: date | None = None):
-    ref = ref or date.today()
+    ref = ref or today_jst()
     try:
         start = ref.replace(year=ref.year - years)
-    except ValueError:
-        start = ref - timedelta(days=365 * years)
+    except ValueError:   # 2/29 → 翌3/1
+        start = ref.replace(year=ref.year - years, month=3, day=1)
     s = start.isoformat()
     return [(d, v) for d, v in series if d >= s]
 
@@ -70,15 +75,17 @@ def live_prev(bars, meta):
 
 def compact_long(series, keep_days: int = 400, ref: date | None = None):
     """長期の日次系列を軽量化する。直近 keep_days 日は日次のまま、それより古い分は週ごとの最終値にする。"""
-    ref = ref or date.today()
+    ref = ref or today_jst()
     edge = (ref - timedelta(days=keep_days)).isoformat()
     old, weekly = [], {}
     for d, v in series:
         if d >= edge:
             old.append((d, v))
             continue
-        y, m, dd = int(d[:4]), int(d[5:7]), int(d[8:10])
-        iso = date(y, m, dd).isocalendar()
+        try:
+            iso = date(int(d[:4]), int(d[5:7]), int(d[8:10])).isocalendar()
+        except ValueError:   # 不正な日付は捨てる(1件のために系列全体を失敗させない)
+            continue
         weekly[(iso[0], iso[1])] = (d, v)
     return sorted(weekly.values()) + old
 
@@ -113,7 +120,7 @@ def downsample(series, max_points: int = 1200):
 
 def ffill_monthly(series, today: date | None = None):
     """変更日だけの系列(政策金利など)を、各月末時点の値の月次系列にする(当月まで)。"""
-    today = today or date.today()
+    today = today or today_jst()
     if not series:
         return []
     y, m = int(series[0][0][:4]), int(series[0][0][5:7])

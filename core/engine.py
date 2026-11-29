@@ -117,6 +117,9 @@ class Engine:
                 ent["live_time"] = meta.get("regularMarketTime")
                 self._status(f"為替:{name} 実勢", True, "Yahoo")
             except Exception as e:  # noqa: BLE001
+                if time.time() - (ent.get("live_time") or 0) > 7200:   # 古い値を「現在値」として出し続けない
+                    for k in ("live", "live_prev", "live_time", "levels"):
+                        ent.pop(k, None)
                 self._status(f"為替:{name} 実勢", False, repr(e))
             if ent.get("series") or ent.get("live"):
                 with self.lock:
@@ -211,6 +214,9 @@ class Engine:
                 series = an.cut_years(series, KEEP_YEARS)
                 if not series:
                     raise ValueError("変換後データなし")
+                if (s is not ind["sources"][0] and cur and cur.get("series") and not cur.get("fallback_used")
+                        and series[-1][0] < cur["series"][-1][0]):
+                    raise ValueError("代替ソースの最新日が既存データより古いため採用しない")
                 tier = TIER[s["type"]]
                 if s["type"] == "merge":
                     tier = " + ".join(dict.fromkeys(TIER[p["type"]] for p in s["parts"]))
@@ -374,7 +380,13 @@ class Engine:
                 seen.add(k)
                 uniq.append(it)
         if uniq:
-            uniq = uniq[:400]
+            got = {u.get("source") for u in uniq}
+            with self.lock:
+                for o in self.data.get("news", []):   # 今回取得できなかった配信元の前回記事は残す
+                    k = o.get("link") or o.get("title")
+                    if o.get("source") not in got and k not in seen:
+                        seen.add(k); uniq.append(o)
+            uniq = sorted(uniq, key=lambda x: x.get("time", ""), reverse=True)[:400]
             self._attach_japanese(uniq)
             with self.lock:
                 self.data["news"] = uniq
@@ -431,7 +443,8 @@ class Engine:
             now = datetime.now(JST)
             pending = ffcal.attach_actuals(cal["items"], inds(), now)
             for iid in sorted(pending):
-                if iid in dec:
+                # 公式側が未更新の間は毎回(5分ごと)叩かず、最短15分間隔で再取得する
+                if iid in dec and time.time() - self.data["ind"].get(iid, {}).get("fetched", 0) > 900:
                     self.job_indicator(dec[iid], force=True)
             if pending:
                 ffcal.attach_actuals(cal["items"], inds(), now)

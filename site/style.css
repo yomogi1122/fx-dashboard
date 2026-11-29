@@ -200,3 +200,5 @@ tr[tabindex]:focus-visible, button:focus-visible, a:focus-visible, select:focus-
   .tab:not(.on) { display: none !important; }
   .split { display: block; }
 }
+
+.hit { touch-action: pan-y; }

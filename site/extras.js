@@ -43,6 +43,10 @@ function overlapText(a, b, d) {
     if (m === null || m - prev > 10) { out.push(`${hhmm(st)}〜${hhmm(prev + 10)}`); st = m; }
     prev = m;
   }
+  if (out.length > 1 && out[0].startsWith("00:00") && out[out.length - 1].endsWith("24:00")) {   // 日付をまたぐ重なりは1つにまとめる
+    const first = out.shift(), last = out.pop();
+    out.push(`${last.split("〜")[0]}〜翌${first.split("〜")[1]}`);
+  }
   return out.join("、");
 }
 
@@ -204,12 +208,12 @@ function drawDual(el, A, B, opt) {   // A: 左軸(為替)・B: 右軸(金利差)
   el.innerHTML = s;
   const svg = el.firstChild, hit = svg.querySelector(".hit"), cx = svg.getElementById("dx" + opt.id);
   const near = (arr, t) => { let b = arr[0], bd = Infinity; for (const p of arr) { const d = Math.abs(Date.parse(p[0]) - t); if (d < bd) { bd = d; b = p; } } return b; };
-  hit.addEventListener("mousemove", (e) => {
+  hit.addEventListener("pointermove", (e) => {
     const r = svg.getBoundingClientRect(), mx = ((e.clientX - r.left) / r.width) * W, t = t0 + ((mx - L) / (W - L - R)) * (t1 - t0);
     const pa = near(fa, t), pb = near(fb, t); cx.setAttribute("x1", X(pa[0])); cx.setAttribute("x2", X(pa[0]));
     showTip(e, `${pa[0]}<br>${esc(opt.la)}: <b>${fmt(pa[1], opt.dec)}</b><br>${esc(opt.lb)}: <b>${fmt(pb[1], 3)}</b>`);
   });
-  hit.addEventListener("mouseleave", () => { hideTip(); cx.setAttribute("x1", -10); cx.setAttribute("x2", -10); });
+  hit.addEventListener("pointerleave", () => { hideTip(); cx.setAttribute("x1", -10); cx.setAttribute("x2", -10); });
 }
 
 function renderDiffs() {
