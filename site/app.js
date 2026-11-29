@@ -214,9 +214,9 @@ function fxRows() {
 
 function renderFx() {
   const rows = fxRows();
-  $("#fx-table").innerHTML = `<table><thead><tr><th>通貨ペア</th><th class="n">現在値</th><th class="n">前日比</th><th class="n">ECB参照</th><th>参照日</th><th class="n">2年前</th><th class="n">2年高値</th><th class="n">2年安値</th></tr></thead><tbody>${
-    rows.map((r) => `<tr class="click ${S.sel.fx === r.p ? "sel" : ""}" data-k="${r.p}"><td><b>${pairHtml(r.p)}</b></td><td class="n"><b>${fmt(r.last, r.dec)}</b></td><td class="n">${chg(r.d, r.dec)}<br><small>${r.pct != null ? fmt(r.pct, 2, true) + "%" : ""}</small></td><td class="n">${fmt(r.sm?.value, r.dec)}</td><td>${r.sm?.date ?? "-"}</td><td class="n">${fmt(r.sm?.ago2y, r.dec)}</td><td class="n">${fmt(r.sm?.max2y, r.dec)}</td><td class="n">${fmt(r.sm?.min2y, r.dec)}</td></tr>`).join("")
-  }</tbody></table><p class="src">現在値=Yahoo Finance(参考・二次)/ ECB参照=欧州中央銀行の日次参照レート(一次、毎営業日16:00 CET)。クロス円はユーロ基準レートから算出。</p>`;
+  $("#fx-table").innerHTML = `<table><thead><tr><th>通貨ペア</th><th class="n">現在値</th><th class="n">前日比</th><th class="n">当日高値</th><th class="n">当日安値</th><th class="n">前日終値</th><th class="n">前日高値</th><th class="n">前日安値</th><th class="n">前週終値</th></tr></thead><tbody>${
+    rows.map((r) => `<tr class="click ${S.sel.fx === r.p ? "sel" : ""}" data-k="${r.p}"><td><b>${pairHtml(r.p)}</b></td><td class="n"><b>${fmt(r.last, r.dec)}</b></td><td class="n">${chg(r.d, r.dec)}<br><small>${r.pct != null ? fmt(r.pct, 2, true) + "%" : ""}</small></td>${["day_high", "day_low", "prev_close", "prev_high", "prev_low", "prev_week_close"].map((k) => `<td class="n">${fmt(r.e.levels?.[k], r.dec)}</td>`).join("")}</tr>`).join("")
+  }</tbody></table><p class="src">現在値・高値・安値・終値=Yahoo Finance の日足(参考・二次)。当日=最新の営業日、前週終値=前週最後の営業日の終値(土日・休場時は直近の営業日が「当日」)。下のチャートは欧州中央銀行(ECB)の日次参照レート(一次)で、クロス円はユーロ基準レートから算出。</p>`;
   bindRows("#fx-table", "fx", renderFx);
   if (!rows.find((r) => r.p === S.sel.fx) && rows.length) S.sel.fx = rows[0].p;
   const e = S.data.fx[S.sel.fx] || {};

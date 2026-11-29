@@ -112,6 +112,11 @@ class Fake:
         if sym.startswith("^FTSE"): raise RuntimeError("down")
         today = time.strftime("%Y-%m-%d")
         return [("2020-01-02", 1.0), (today, 2.0)], {"regularMarketPrice": 150.0, "chartPreviousClose": 149.0}
+    def fetch_yahoo_ohlc(self, sym, rng="1mo"):
+        if sym.startswith("^FTSE"): raise RuntimeError("down")
+        bars = [{"date": d, "o": c, "h": c + 1, "l": c - 1, "c": c} for d, c in
+                (("2026-11-20", 148.0), ("2026-11-23", 149.0), ("2026-11-24", 150.0))]
+        return bars, {"regularMarketPrice": 150.0, "chartPreviousClose": 149.0}
     def fetch_stooq(self, sym): return [("2020-01-02", 5.0), (time.strftime("%Y-%m-%d"), 6.0)]
     def fetch_fred(self, i):
         if i == "INDPRO": raise RuntimeError("boom")
@@ -132,6 +137,7 @@ def test_engine_fallback_and_status():
     e.refresh(force=True)
     d = e.data
     assert "USD/JPY" in d["fx"] and d["fx"]["USD/JPY"]["live"] == 150.0
+    assert d["fx"]["USD/JPY"]["levels"]["prev_week_close"] == 148.0 and d["fx"]["USD/JPY"]["levels"]["prev_close"] == 149.0
     assert d["stocks"]["N225"]["src"].startswith("二次(Yahoo)")
     assert d["stocks"]["FTSE"]["src"].startswith("二次(Stooq)")      # Yahoo失敗→Stooq
     assert "US_UNEMP" not in d["ind"]                                  # BLS・DBnomicsとも失敗→未取得
@@ -293,6 +299,26 @@ def test_engine_calendar_untranslated_marked():
     e.job_calendar()
     m = next(i for i in e.data["calendar"]["items"] if i["name_en"] == "Mystery Index q/q")
     assert m["name"] == "Mystery Index q/q" and m["untranslated"] is True
+
+def test_yahoo_ohlc_and_levels():
+    # 取引所の現地日付(gmtoffset)で日付を決める。高値/安値/終値が欠けた足は捨てる
+    js = {"chart": {"result": [{"meta": {"gmtoffset": 3600, "regularMarketPrice": 151.0},
+          "timestamp": [1763942400, 1764028800, 1764115200, 1764201600],      # 11/24 00:00UTC ... 11/27 00:00UTC
+          "indicators": {"quote": [{"open": [1, 2, 3, 4], "high": [2, 3, None, 5], "low": [0.5, 1.5, 2.5, 3.5], "close": [1.5, 2.5, 3.5, 4.5]}]}}]}}
+    bars, meta = s.parse_yahoo_ohlc(js)
+    assert [b["date"] for b in bars] == ["2025-11-24", "2025-11-25", "2025-11-27"] and meta["regularMarketPrice"] == 151.0
+
+def test_fx_levels():
+    mk_ = lambda d, c: {"date": d, "o": c, "h": c + 1, "l": c - 1, "c": c}
+    bars = [mk_("2026-11-19", 147.0), mk_("2026-11-20", 148.0), mk_("2026-11-23", 149.0), mk_("2026-11-24", 150.0), mk_("2026-11-25", 151.0)]
+    lv = an.fx_levels(bars, live=153.0)
+    assert lv["date"] == "2026-11-25" and lv["day_high"] == 153.0 and lv["day_low"] == 150.0      # 現在値が高値を超えていれば更新
+    assert lv["prev_close"] == 150.0 and lv["prev_high"] == 151.0 and lv["prev_low"] == 149.0
+    assert lv["prev_week_close"] == 148.0                                                         # 前週(11/17週)の最後=金曜11/20
+    mon = bars + [mk_("2026-11-26", 152.0), mk_("2026-11-27", 153.0), mk_("2026-11-30", 154.0)]
+    assert an.fx_levels(mon)["prev_week_close"] == 153.0 and an.fx_levels(mon)["prev_close"] == 153.0   # 月曜: 前週終値=前週金曜の終値
+    assert an.fx_levels(bars[:1]) is None
+    assert an.fx_levels(bars[:2])["prev_week_close"] is None                                      # 前週のデータが無い場合
 
 if __name__ == "__main__":
     fails = 0

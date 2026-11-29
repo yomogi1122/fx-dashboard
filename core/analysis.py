@@ -87,3 +87,21 @@ def ffill_monthly(series, today: date | None = None):
             out.append((f"{y}-{m:02d}-01", cur))
         y, m = ny, nm
     return out
+
+
+def fx_levels(bars, live=None):
+    """為替の日足から 当日高安・前日終値/高安・前週終値 を求める。
+    当日=最新の日足(週末・休場時は直近の営業日)、前日=その1つ前の日足、
+    前週終値=最新の足より前の週(月曜始まり)の最後の営業日の終値。"""
+    if not bars or len(bars) < 2:
+        return None
+    cur, prev = bars[-1], bars[-2]
+    d = date.fromisoformat(cur["date"])
+    monday = d - timedelta(days=d.weekday())
+    pw = [b for b in bars if date.fromisoformat(b["date"]) < monday]
+    hi, lo = cur["h"], cur["l"]
+    if live:
+        hi, lo = max(hi, live), min(lo, live)
+    return {"date": cur["date"], "day_high": hi, "day_low": lo, "prev_date": prev["date"],
+            "prev_close": prev["c"], "prev_high": prev["h"], "prev_low": prev["l"],
+            "prev_week_close": pw[-1]["c"] if pw else None}

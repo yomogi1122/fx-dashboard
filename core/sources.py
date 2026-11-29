@@ -456,6 +456,35 @@ def parse_yahoo(js: dict):
     return series, res.get("meta", {})
 
 
+def parse_yahoo_ohlc(js: dict):
+    """日足の始値・高値・安値・終値。日付は取引所の現地日付(gmtoffset反映)。戻り値 (bars, meta)"""
+    res = js["chart"]["result"][0]
+    meta = res.get("meta", {})
+    off = int(meta.get("gmtoffset") or 0)
+    q = (res.get("indicators", {}).get("quote") or [{}])[0]
+
+    def col(name, i):
+        arr = q.get(name) or []
+        return _num(arr[i]) if i < len(arr) else None
+
+    bars = {}
+    for i, t in enumerate(res.get("timestamp") or []):
+        o, h, l, c = col("open", i), col("high", i), col("low", i), col("close", i)
+        if h is None or l is None or c is None:
+            continue
+        d = datetime.fromtimestamp(t + off, timezone.utc).strftime("%Y-%m-%d")
+        bars[d] = {"date": d, "o": o, "h": h, "l": l, "c": c}     # 同じ日付は後の足を採用
+    if not bars:
+        raise ValueError("Yahoo: no OHLC data")
+    return [bars[d] for d in sorted(bars)], meta
+
+
+def fetch_yahoo_ohlc(symbol: str, rng: str = "1mo"):
+    url = ("https://query1.finance.yahoo.com/v8/finance/chart/"
+           f"{urllib.parse.quote(symbol)}?range={rng}&interval=1d")
+    return parse_yahoo_ohlc(json.loads(http_text(url)))
+
+
 def fetch_stooq(symbol: str):
     """Stooq 日足CSV(二次の予備)。"""
     text = http_text(f"https://stooq.com/q/d/l/?s={urllib.parse.quote(symbol)}&i=d")

@@ -102,8 +102,11 @@ class Engine:
                 self._status(f"為替:{name}", False, repr(e))
             # リアルタイム参考値
             try:
-                _, meta = self._retry(lambda: self.f.fetch_yahoo(f"{base}{quote}=X", "5d"), 2)
+                bars, meta = self._retry(lambda: self.f.fetch_yahoo_ohlc(f"{base}{quote}=X", "1mo"), 2)
                 ent["live"] = meta.get("regularMarketPrice")
+                lv = an.fx_levels(bars, ent["live"])
+                if lv:
+                    ent["levels"] = lv
                 ent["live_prev"] = meta.get("chartPreviousClose") or meta.get("previousClose")
                 ent["live_time"] = meta.get("regularMarketTime")
                 self._status(f"為替:{name} 実勢", True, "Yahoo")
