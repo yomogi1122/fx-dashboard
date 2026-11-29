@@ -47,7 +47,7 @@ def load_seed(seed: str):
 def seed_to_engine(js: dict) -> dict:
     """公開済み data.json を Engine のキャッシュ形式に戻す"""
     raw = js.get("_engine") or {}
-    eng = {"fx": {}, "stocks": {}, "ind": {}, "news": js.get("news", []),
+    eng = {"fx": {}, "stocks": {}, "ind": {}, "news": js.get("news", []), "calendar": js.get("calendar"),
            "status": {}, "fx_hist_time": raw.get("fx_hist_time", 0)}
     for k, v in js.get("fx", {}).items():
         eng["fx"][k] = {"series": v.get("series", []), "src": v.get("src", ""), "live": v.get("live"),
@@ -70,7 +70,7 @@ def build(engine: Engine) -> dict:
         "countries": cat.COUNTRIES,
         "fx_pairs": [f"{b}/{q}" for b, q in cat.FX_PAIRS],
         "fx_country": cat.FX_COUNTRY,
-        "fx": {}, "stocks": {}, "indicators": {}, "news": d["news"][:300],
+        "fx": {}, "stocks": {}, "indicators": {}, "news": d["news"][:300], "calendar": d.get("calendar"),
         "status": d["status"],
         "_engine": {"fx_hist_time": d.get("fx_hist_time", 0)},
     }

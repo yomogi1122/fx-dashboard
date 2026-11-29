@@ -130,6 +130,12 @@ tr.fail td { color: var(--text-2); }
 .news .title { color: var(--text); text-decoration: none; font-weight: 600; }
 .news .title:hover { color: var(--accent); text-decoration: underline; }
 .news .by { font-size: 12px; color: var(--text-2); grid-column: 2; }
+.stars { color: var(--star); white-space: nowrap; }
+.cal { border-left: 3px solid var(--accent); }
+.cal .tbl { margin-bottom: 8px; }
+.cal h4 { margin: 10px 0 4px; font-size: 13px; color: var(--text-2); }
+.cal-more summary { cursor: pointer; margin: 6px 0; color: var(--accent); }
+.cal-note { font-size: 12px; margin: 6px 0 0; }
 .news .orig { grid-column: 2; font-size: 12px; color: var(--text-2); }
 
 footer { max-width: 1600px; margin: 0 auto; padding: 4px 20px 30px; font-size: 12px; color: var(--text-2); }

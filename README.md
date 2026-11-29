@@ -20,6 +20,7 @@
 | オーストラリア | 豪準備銀行の統計表(失業率・CPI・GDP・政策金利・10年債) |
 | 中国 | OECD(CPI・GDP)、国家統計局(工業付加価値)、BIS(LPR) |
 | 為替 | ECB日次参照レート(現在値の参考のみ Yahoo Finance) |
+| 経済指標カレンダー(本日) | Yahoo!ファイナンスの経済指標カレンダー(重要度★3つ以上。データはLINE FX・ミンカブ提供) |
 | 株価指数 | Yahoo Finance → Stooq(取引所に無料の公式APIがないため) |
 | ニュース | FRB・日銀・BoE・ECB・ドイツ連銀・RBA・中国人民銀行・BIS(株式ニュースのみ Yahoo Finance) |
 

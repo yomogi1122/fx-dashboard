@@ -236,6 +236,34 @@ function renderStocks() {
   detailPanel($("#st-detail"), "stocks", { title: `${e.name || ""}(日次終値)`, series: e.series || [], dec: 2, unit: "", freq: "D", allow10: true, src: e.src });
 }
 
+// ---- 本日の経済指標(Yahoo!ファイナンス 重要度★3以上)。「すべて」表示の一番上に出す
+const jstToday = () => new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Tokyo" }).format(new Date());  // YYYY-MM-DD
+const WD = ["日", "月", "火", "水", "木", "金", "土"];
+const dayLabel = (iso) => { const [y, m, d] = iso.split("-").map(Number); return `${m}/${d}(${WD[new Date(Date.UTC(y, m - 1, d)).getUTCDay()]})`; };
+function calRows(items) {
+  return items.map((i) => `<tr><td>${esc(i.time)}</td><td>${i.country ? `<span class="cc">${esc(i.country)}</span>` : ""}${esc(i.country_name && !i.country ? i.country_name : "")}</td><td>${esc(i.name)}</td><td class="stars" title="Yahoo!ファイナンスの重要度(★${i.stars})">${"★".repeat(Math.min(i.stars, 5))}</td><td class="n">${esc(i.prev || "-")}</td><td class="n">${esc(i.forecast || "-")}</td><td class="n"><b>${esc(i.actual || "")}</b></td></tr>`).join("");
+}
+function calTable(items) {
+  return `<div class="tbl"><table><thead><tr><th>時刻</th><th>国</th><th>指標</th><th>重要度</th><th class="n">前回</th><th class="n">予想</th><th class="n">結果</th></tr></thead><tbody>${calRows(items)}</tbody></table></div>`;
+}
+function calendarHtml() {
+  const cal = S.data.calendar, today = jstToday();
+  const st = (S.data.status || {})["経済指標カレンダー(Yahoo)"];
+  let h = `<div class="card cal"><h3 class="country-h"><span class="cc">本日</span>${dayLabel(today)}の主な経済指標 <small class="muted">Yahoo!ファイナンス 重要度★3つ以上(時刻は日本時間)</small></h3>`;
+  if (!cal || !cal.items) {
+    return h + `<div class="empty">経済指標カレンダーを取得できていません。${st && !st.ok ? esc(st.msg) : "初回はデータの準備に数分かかります。"}</div></div>`;
+  }
+  const todays = cal.items.filter((i) => i.date === today), later = cal.items.filter((i) => i.date > today);
+  h += todays.length ? calTable(todays) : '<div class="empty">本日、重要度★3つ以上の指標はありません</div>';
+  if (later.length) {
+    const days = [...new Set(later.map((i) => i.date))];
+    h += `<details class="cal-more"><summary>今週のこれから(${later.length}件)</summary>${days.map((d) => `<h4>${dayLabel(d)}</h4>${calTable(later.filter((i) => i.date === d))}`).join("")}</details>`;
+  }
+  const ageH = (Date.now() / 1000 - cal.fetched) / 3600;
+  const stale = ageH > 3 ? ` <span class="badge stale" title="取得が止まっている可能性があります(データ取得状況タブを確認)">${Math.round(ageH)}時間前のデータ</span>` : "";
+  return h + `<p class="muted cal-note">データ提供: LINE FX・ミンカブ(Yahoo!ファイナンス経由)。★の重要度はミンカブの判断です。${stale}${st && !st.ok ? ' <span class="badge stale">最新の取得に失敗(前回分を表示)</span>' : ""}</p></div>`;
+}
+
 function renderInd() {
   const inds = S.data.indicators;
   const byC = {};
@@ -243,7 +271,7 @@ function renderInd() {
     if (!inCountry(v.country) || (S.impOnly && !v.important)) continue;
     (byC[v.country] ||= []).push([k, v]);
   }
-  $("#ind-tables").innerHTML = CODES.filter((c) => byC[c]).map((c) => `<div class="card"><h3 class="country-h"><span class="cc">${c}</span>${cname(c)}</h3><div class="tbl"><table><thead><tr><th>指標</th><th class="n">最新値</th><th class="n">前回</th><th class="n">変化</th><th>対象期間</th><th class="n">2年前</th><th>2年の推移</th><th>取得元</th></tr></thead><tbody>${
+  $("#ind-tables").innerHTML = (S.country === "ALL" ? calendarHtml() : "") + CODES.filter((c) => byC[c]).map((c) => `<div class="card"><h3 class="country-h"><span class="cc">${c}</span>${cname(c)}</h3><div class="tbl"><table><thead><tr><th>指標</th><th class="n">最新値</th><th class="n">前回</th><th class="n">変化</th><th>対象期間</th><th class="n">2年前</th><th>2年の推移</th><th>取得元</th></tr></thead><tbody>${
     byC[c].map(([k, v]) => {
       const sm = summarize(v.series), dec = v.decimals;
       const nm = `${v.important ? '<span class="star" title="重要指標(10年表示あり)">★</span> ' : ""}${esc(v.name)}`;

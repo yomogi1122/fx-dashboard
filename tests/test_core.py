@@ -220,6 +220,73 @@ def test_engine_translation_failure_keeps_original():
     assert e.data["news"] and all("title_ja" not in n for n in e.data["news"] if n["title"].startswith("T "))
     assert e.data["status"]["ニュース翻訳"]["ok"] is False
 
+CAL_TEXT = """<html><body><h2>経済指標カレンダー</h2>
+<table><tr><th>発表</th><th>経済指標</th><th>重要度</th><th>予想</th><th>結果</th></tr>
+<tr><td>11/2809:30</td><td>直近の指標</td><td></td><td></td><td></td></tr></table>
+<h3>11/29 (日)</h3>
+<table>
+<tr><th>発表 / 11/29 (日)</th><th>経済指標 / 11/29 (日)</th><th>重要度 / 11/29 (日)</th><th>前回(修正) / 11/29 (日)</th><th>予想 / 11/29 (日)</th><th>結果 / 11/29 (日)</th></tr>
+<tr><td>08:30</td><td><img alt="日本" src="/f/jp.png">11月 東京消費者物価指数(コア)</td><td>★★★</td><td>2.6%</td><td>2.9%</td><td>3.0%</td></tr>
+<tr><td>09:00</td><td>低重要度の指標</td><td>★</td><td>1</td><td>1</td><td></td></tr>
+<tr><td>22:30</td><td><img alt="アメリカ" src="/f/us.png">11月 雇用統計 [非農業部門雇用者数]</td><td>★★★★★</td><td>15.0万人</td><td>18.0万人</td><td></td></tr>
+<tr><td>22:30</td><td><img alt="アメリカ" src="/f/us.png">11月 失業率</td><td>★★★★</td><td>4.1%</td><td>4.1%</td><td></td></tr>
+</table>
+<table>
+<tr><th>発表 / 11/30 (月)</th><th>経済指標 / 11/30 (月)</th><th>重要度 / 11/30 (月)</th><th>前回</th><th>予想</th><th>結果</th></tr>
+<tr><td>10:30</td><td>中国 11月 製造業PMI</td><td>★★★</td><td>49.3</td><td>49.5</td><td></td></tr>
+</table></body></html>"""
+
+def _cal(html):
+    import datetime
+    from core import ycal
+    return ycal.parse_calendar(html, datetime.date(2026, 11, 29))
+
+def test_ycal_text_stars():
+    items, diag = _cal(CAL_TEXT)
+    assert [(i["date"], i["time"], i["stars"]) for i in items] == [
+        ("2026-11-29", "08:30", 3), ("2026-11-29", "22:30", 5),
+        ("2026-11-29", "22:30", 4), ("2026-11-30", "10:30", 3)]
+    jp = items[0]
+    assert jp["country"] == "JP" and jp["name"] == "11月 東京消費者物価指数(コア)" and jp["forecast"] == "2.9%" and jp["actual"] == "3.0%"
+    assert items[1]["country"] == "US" and items[3]["country"] == "CN" and items[3]["name"] == "11月 製造業PMI"  # 先頭の国名を分離
+    assert all(i["stars"] >= 3 for i in items) and diag["with_stars"] == 5   # ★1の行は除外、「直近」表(★なし)は無視
+
+def test_ycal_star_icons():
+    img = CAL_TEXT.replace("★★★★★", '<img alt="重要度5" src="s5.png">').replace("★★★★", '<span class="star on"></span>' * 4).replace("★★★", '<i class="icoStar3"></i>').replace("★", '<i class="icoStar1"></i>')
+    items, _ = _cal(img)
+    assert sorted(i["stars"] for i in items) == [3, 3, 4, 5]
+
+def test_ycal_rowspan_time_omitted():
+    html = ("<table><tr><th>発表 / 11/29 (日)</th><th>経済指標</th><th>重要度</th><th>予想</th></tr>"
+            "<tr><td>22:30</td><td>A指標</td><td>★★★</td><td>1</td></tr>"
+            "<tr><td>B指標</td><td>★★★★</td><td>2</td></tr></table>")
+    items, _ = _cal(html)
+    assert [(i["time"], i["name"]) for i in items] == [("22:30", "A指標"), ("22:30", "B指標")]
+
+def test_ycal_unreadable_raises():
+    from core import ycal
+    class R:  # 表が無い(JS描画)ページ
+        pass
+    try:
+        ycal.fetch(lambda url, headers=None: "<html><body><div id=app></div></body></html>".encode())
+        assert False, "must raise"
+    except ValueError as e:
+        assert "JavaScript" in str(e) and "★判定できた行=0" in str(e)
+
+def test_engine_calendar_keep_previous_on_failure():
+    class F(Fake):
+        ok = True
+        def fetch_yahoo_calendar(self):
+            if not self.ok: raise ValueError("boom")
+            return [{"date": "2026-11-29", "time": "22:30", "country": "US", "name": "雇用統計", "stars": 5}]
+    f = F()
+    e = Engine(path=os.path.join(tempfile.mkdtemp(), "c2.json"), fetchers=f)
+    e.job_calendar()
+    assert e.data["calendar"]["items"][0]["stars"] == 5 and e.data["status"]["経済指標カレンダー(Yahoo)"]["ok"]
+    f.ok = False
+    e.job_calendar()                                   # 失敗しても前回分を残し、状況はNG
+    assert e.data["calendar"]["items"] and not e.data["status"]["経済指標カレンダー(Yahoo)"]["ok"]
+
 if __name__ == "__main__":
     fails = 0
     for n, f in list(globals().items()):

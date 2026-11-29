@@ -15,6 +15,7 @@ from . import analysis as an
 from . import catalog as cat
 from . import sources as src
 from . import translate as tr
+from .ycal import MIN_STARS as _MIN_STARS
 
 TTL_IND = 3 * 3600      # 経済指標は月次/四半期なので3時間キャッシュ
 TTL_FXHIST = 6 * 3600   # ECBの長期履歴は6時間キャッシュ
@@ -25,6 +26,10 @@ TIER = {"ecb": "一次(ECB)", "eurostat": "一次(Eurostat)", "boe": "一次(イ
         "nyfed": "一次(NY連銀)", "oecd": "一次(OECD・各国統計局公表値)", "bls": "一次(米労働統計局)", "treasury": "一次(米財務省)", "merge": "一次(複数公式統計を連結)", "bis": "一次(BIS・各中銀公表値)",
         "dbnomics": "一次(DBnomics経由)", "dbnomics_multi": "一次(DBnomics経由)", "fred": "二次(FRED)",
         "yahoo": "二次(Yahoo)", "stooq": "二次(Stooq)"}
+
+
+def cal_min_stars() -> int:
+    return _MIN_STARS
 
 
 def data_dir() -> str:
@@ -41,7 +46,7 @@ class Engine:
         # 本番(fetchers未指定)のみ実際に翻訳する。テストでは外部通信しない
         self.translate = translator or (tr.translate_titles if fetchers is None else (lambda titles: ({}, "翻訳なし")))
         self.lock = threading.Lock()
-        self.data = {"fx": {}, "stocks": {}, "ind": {}, "news": [], "status": {},
+        self.data = {"fx": {}, "stocks": {}, "ind": {}, "news": [], "status": {}, "calendar": None,
                      "updated": None, "fx_hist_time": 0}
         self._load()
 
@@ -253,6 +258,17 @@ class Engine:
             with self.lock:
                 self.data["news"] = uniq
 
+    def job_calendar(self):
+        """Yahoo!ファイナンスの経済指標カレンダー(★3以上)。失敗時は前回分を残す"""
+        try:
+            rows = self._retry(lambda: self.f.fetch_yahoo_calendar())
+        except Exception as e:  # noqa: BLE001
+            self._status("経済指標カレンダー(Yahoo)", False, repr(e))
+            return
+        with self.lock:
+            self.data["calendar"] = {"source": "Yahoo!ファイナンス(LINE FX・ミンカブ提供)", "fetched": time.time(), "items": rows}
+        self._status("経済指標カレンダー(Yahoo)", True, f"★{cal_min_stars()}以上 {len(rows)}件")
+
     def _attach_japanese(self, items):
         """見出しに日本語訳(title_ja)を付ける。日本語の見出しはそのまま、翻訳済みは前回分を再利用し、
         新着のみ翻訳する。mt=True は機械翻訳(原文は title に残す)。"""
@@ -284,7 +300,7 @@ class Engine:
 
     # ------------------------------------------------------------ 全体
     def refresh(self, force=False, progress=None):
-        jobs = [("fx", lambda: self.job_fx(force)), ("news", self.job_news)]
+        jobs = [("fx", lambda: self.job_fx(force)), ("news", self.job_news), ("calendar", self.job_calendar)]
         jobs += [(f"stock:{i[0]}", lambda i=i: self.job_stock(i)) for i in cat.INDICES]
         jobs += [(f"ind:{i['id']}", lambda i=i: self.job_indicator(i, force)) for i in cat.INDICATORS]
         done = 0

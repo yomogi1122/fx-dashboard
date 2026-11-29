@@ -548,5 +548,11 @@ def fetch_html_links(url: str, must_contain: str = "", limit: int = 20):
     return items
 
 
+def fetch_yahoo_calendar():
+    """Yahoo!ファイナンス経済指標カレンダー(重要度★3以上)。core/ycal.py 参照"""
+    from . import ycal
+    return ycal.fetch(http_get)
+
+
 def today() -> str:
     return date.today().isoformat()
