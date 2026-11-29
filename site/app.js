@@ -214,8 +214,8 @@ function fxRows() {
 
 function renderFx() {
   const rows = fxRows();
-  $("#fx-table").innerHTML = `<table><thead><tr><th>通貨ペア</th><th class="n">現在値</th><th class="n">前日比</th><th class="n">当日高値</th><th class="n">当日安値</th><th class="n">前日終値</th><th class="n">前日高値</th><th class="n">前日安値</th><th class="n">前週終値</th></tr></thead><tbody>${
-    rows.map((r) => `<tr class="click ${S.sel.fx === r.p ? "sel" : ""}" data-k="${r.p}"><td><b>${pairHtml(r.p)}</b></td><td class="n"><b>${fmt(r.last, r.dec)}</b></td><td class="n">${chg(r.d, r.dec)}<br><small>${r.pct != null ? fmt(r.pct, 2, true) + "%" : ""}</small></td>${["day_high", "day_low", "prev_close", "prev_high", "prev_low", "prev_week_close"].map((k) => `<td class="n">${fmt(r.e.levels?.[k], r.dec)}</td>`).join("")}</tr>`).join("")
+  $("#fx-table").innerHTML = `<table><thead><tr><th>通貨ペア</th><th class="n">現在値</th><th class="n">前日比</th><th class="n">当日高値</th><th class="n">当日安値</th><th class="n">前日終値</th><th class="n">前週終値</th></tr></thead><tbody>${
+    rows.map((r) => `<tr class="click ${S.sel.fx === r.p ? "sel" : ""}" data-k="${r.p}"><td><b>${pairHtml(r.p)}</b></td><td class="n"><b>${fmt(r.last, r.dec)}</b></td><td class="n">${chg(r.d, r.dec)}<br><small>${r.pct != null ? fmt(r.pct, 2, true) + "%" : ""}</small></td>${["day_high", "day_low", "prev_close", "prev_week_close"].map((k) => `<td class="n">${fmt(r.e.levels?.[k], r.dec)}</td>`).join("")}</tr>`).join("")
   }</tbody></table><p class="src">現在値・高値・安値・終値=Yahoo Finance の日足(参考・二次)。当日=最新の営業日、前週終値=前週最後の営業日の終値(土日・休場時は直近の営業日が「当日」)。下のチャートは欧州中央銀行(ECB)の日次参照レート(一次)で、クロス円はユーロ基準レートから算出。</p>`;
   bindRows("#fx-table", "fx", renderFx);
   if (!rows.find((r) => r.p === S.sel.fx) && rows.length) S.sel.fx = rows[0].p;
@@ -280,7 +280,7 @@ function calendarHtml() {
   h += todays.length ? calTable(todays) : `<div class="empty">本日、${who}重要度「高」「中」の指標はありません</div>`;
   if (later.length) {
     const days = [...new Set(later.map((i) => i.date))];
-    h += `<details class="cal-more"${all ? "" : " open"}><summary>今週のこれから(${later.length}件)</summary>${days.map((d) => `<h4>${dayLabel(d)}</h4>${calTable(later.filter((i) => i.date === d))}`).join("")}</details>`;
+    h += `<details class="cal-more" open><summary>今週のこれから(${later.length}件)</summary>${days.map((d) => `<h4>${dayLabel(d)}</h4>${calTable(later.filter((i) => i.date === d))}`).join("")}</details>`;
   }
   const ageH = (Date.now() / 1000 - cal.fetched) / 3600;
   const stale = ageH > 3 ? ` <span class="badge stale" title="取得が止まっている可能性があります(データ取得状況タブを確認)">${Math.round(ageH)}時間前のデータ</span>` : "";
