@@ -57,7 +57,8 @@ def seed_to_engine(js: dict) -> dict:
                             "country": v.get("country"), "name": v.get("name")}
     for k, v in js.get("indicators", {}).items():
         eng["ind"][k] = {"series": v.get("series", []), "src": v.get("src", ""), "src_id": v.get("src_id"),
-                         "fetched": v.get("fetched", 0), "fallback_used": v.get("fallback_used", False)}
+                         "fetched": v.get("fetched", 0), "fallback_used": v.get("fallback_used", False),
+                         "sig": v.get("sig")}
     return eng
 
 
@@ -88,7 +89,7 @@ def build(engine: Engine) -> dict:
         meta["sources_planned"] = [s["type"] for s in ind["sources"]]
         if v:
             meta.update(series=rnd(v.get("series", [])), src=v.get("src", ""), src_id=v.get("src_id"),
-                        fetched=v.get("fetched", 0), fallback_used=v.get("fallback_used", False))
+                        fetched=v.get("fetched", 0), fallback_used=v.get("fallback_used", False), sig=v.get("sig"))
         out["indicators"][ind["id"]] = meta
     return out
 

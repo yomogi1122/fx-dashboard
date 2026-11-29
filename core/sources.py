@@ -213,6 +213,73 @@ def fetch_nyfed_effr(since: str = "2014-01-01"):
     return res
 
 
+_BLS_CACHE = {"t": 0.0, "data": {}}
+BLS_SERIES = ["LNS14000000", "CES0000000001", "CUSR0000SA0", "CUSR0000SA0L1E"]
+
+
+def fetch_bls(series_id: str):
+    """米労働統計局(BLS)公式API v1(キー不要。1日の回数制限があるため全系列を1回でまとめて取得)。"""
+    import time as _t
+    if _t.time() - _BLS_CACHE["t"] > 600 or series_id not in _BLS_CACHE["data"]:
+        ids = sorted(set(BLS_SERIES + [series_id]))
+        end = date.today().year
+        body = json.dumps({"seriesid": ids, "startyear": str(end - 9), "endyear": str(end)}).encode()
+        req = urllib.request.Request("https://api.bls.gov/publicAPI/v1/timeseries/data/", data=body,
+                                     headers={"User-Agent": UA, "Content-Type": "application/json"})
+        with urllib.request.urlopen(req, timeout=TIMEOUT, context=ssl.create_default_context()) as r:
+            js = json.loads(r.read().decode("utf-8"))
+        if js.get("status") != "REQUEST_SUCCEEDED":
+            raise ValueError(f"BLS: {js.get('status')} {js.get('message')}")
+        _BLS_CACHE["data"] = {x["seriesID"]: parse_bls_series(x) for x in js["Results"]["series"]}
+        _BLS_CACHE["t"] = _t.time()
+    res = _BLS_CACHE["data"].get(series_id) or []
+    if not res:
+        raise ValueError("BLS: no data")
+    return res
+
+
+def parse_bls_series(x: dict):
+    out = []
+    for o in x.get("data", []):
+        per = o.get("period", "")
+        if per.startswith("M") and per != "M13":
+            out.append((f"{o['year']}-{int(per[1:]):02d}-01", _num(o.get("value"))))
+    return _clean(out)
+
+
+def fetch_treasury_10y(months: int = 3):
+    """米財務省 日次イールドカーブ(直近数か月)。長期履歴はFRB H.15と連結して使う。"""
+    out = []
+    d = date.today().replace(day=1)
+    for _ in range(months):
+        url = ("https://home.treasury.gov/resource-center/data-chart-center/interest-rates/pages/xml?"
+               f"data=daily_treasury_yield_curve&field_tdr_date_value_month={d.year}{d.month:02d}")
+        out += parse_treasury_xml(http_get(url))
+        d = (d.replace(day=1) - __import__("datetime").timedelta(days=1)).replace(day=1)
+    res = _clean(out)
+    if not res:
+        raise ValueError("Treasury: no data")
+    return res
+
+
+def parse_treasury_xml(xml: bytes, field: str = "BC_10YEAR"):
+    out = []
+    root = ET.fromstring(xml)
+    for el in root.iter():
+        if _ltag(el) != "properties":
+            continue
+        dt = val = None
+        for c in el:
+            t = _ltag(c)
+            if t == "new_date":
+                dt = (c.text or "")[:10]
+            elif t == field.lower():
+                val = _num(c.text)
+        if dt:
+            out.append((dt, val))
+    return out
+
+
 def fetch_bis_cbpol(cc: str, freq: str = "M"):
     """BIS 各国中銀の政策金利(各中銀の公表値を収録)。"""
     url = f"https://stats.bis.org/api/v2/data/dataflow/BIS/WS_CBPOL/1.0/{freq}.{cc}?format=csv&startPeriod=2014-01"

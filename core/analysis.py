@@ -12,6 +12,8 @@ def transform(series, kind, freq):
     """series=[(date, v)] → 変換後。kind: yoy / mom / qoq / diff / None"""
     if not kind or not series:
         return list(series)
+    if kind == "ffill_m":
+        return ffill_monthly(series)
     out = []
     if kind == "yoy":
         n = _step(freq)
@@ -65,4 +67,23 @@ def downsample(series, max_points: int = 1200):
     out = [series[int(i * step)] for i in range(max_points)]
     if out[-1] != series[-1]:
         out.append(series[-1])
+    return out
+
+
+def ffill_monthly(series, today: date | None = None):
+    """変更日だけの系列(政策金利など)を、各月末時点の値の月次系列にする(当月まで)。"""
+    today = today or date.today()
+    if not series:
+        return []
+    y, m = int(series[0][0][:4]), int(series[0][0][5:7])
+    out, i, cur = [], 0, None
+    while (y, m) <= (today.year, today.month):
+        ny, nm = (y + 1, 1) if m == 12 else (y, m + 1)
+        end = f"{ny}-{nm:02d}-01"
+        while i < len(series) and series[i][0] < end:
+            cur = series[i][1]
+            i += 1
+        if cur is not None:
+            out.append((f"{y}-{m:02d}-01", cur))
+        y, m = ny, nm
     return out

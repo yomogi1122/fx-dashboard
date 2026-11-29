@@ -76,6 +76,12 @@ def _eurostat_hicp(geo):
             "params": {"geo": geo, "unit": "RCH_A", "coicop": "CP00"}}
 
 
+def _eurostat_hicp18(geo):
+    """2026年2月からの新基準(ECOICOP ver.2)"""
+    return {"type": "eurostat", "dataset": "prc_hicp_minr",
+            "params": {"geo": geo, "unit": "RCH_A", "coicop18": "TOTAL"}}
+
+
 def _eurostat_gdp(geo):
     return {"type": "eurostat", "dataset": "namq_10_gdp",
             "params": {"geo": geo, "unit": "CLV_PCH_PRE", "s_adj": "SCA", "na_item": "B1GQ"}}
@@ -88,13 +94,9 @@ def _ecb10y(cc):
     return {"type": "ecb", "key": f"IRS/M.{cc}.L.L40.CI.0000.EUR.N.Z"}
 
 
-def _ecb_ip(cc):
-    return {"type": "ecb", "key": f"STS/M.{cc}.Y.PROD.NS0020.4.000"}
-
-
 def _eurostat_ip(geo):
     return {"type": "eurostat", "dataset": "sts_inpr_m",
-            "params": {"geo": geo, "unit": "PCH_SM", "s_adj": "CA", "nace_r2": "B-D", "indic_bt": "PRD"}}
+            "params": {"geo": geo, "unit": "I21", "s_adj": "SCA", "nace_r2": "B-D", "indic_bt": "PRD"}}
 
 
 def _ons(path):
@@ -111,13 +113,13 @@ def _bis(cc):
 
 INDICATORS = [
     # ---------------- アメリカ(BLS・BEA・FRB=DBnomics経由 / NY連銀=直接)
-    _I("US_UNEMP", "US", "失業率", "%", "M", True, [_dbn("BLS/ln/LNS14000000"), _fred("UNRATE")]),
+    _I("US_UNEMP", "US", "失業率", "%", "M", True, [{"type": "bls", "id": "LNS14000000"}, _dbn("BLS/ln/LNS14000000")]),
     _I("US_NFP", "US", "非農業部門雇用者数(前月差)", "千人", "M", True,
-       [_dbn("BLS/ce/CES0000000001"), _fred("PAYEMS")], "diff", 0),
+       [{"type": "bls", "id": "CES0000000001"}, _dbn("BLS/ce/CES0000000001")], "diff", 0),
     _I("US_CPI", "US", "消費者物価指数(前年比)", "%", "M", True,
-       [_dbn("BLS/cu/CUSR0000SA0"), _fred("CPIAUCSL")], "yoy"),
+       [{"type": "bls", "id": "CUSR0000SA0"}, _dbn("BLS/cu/CUSR0000SA0")], "yoy"),
     _I("US_CORECPI", "US", "コアCPI(前年比)", "%", "M", True,
-       [_dbn("BLS/cu/CUSR0000SA0L1E"), _fred("CPILFESL")], "yoy"),
+       [{"type": "bls", "id": "CUSR0000SA0L1E"}, _dbn("BLS/cu/CUSR0000SA0L1E")], "yoy"),
     _I("US_GDP", "US", "実質GDP(前期比年率)", "%", "Q", True,
        [_dbn("BEA/NIPA-T10101/A191RL-Q"), _fred("A191RL1Q225SBEA")]),
     _I("US_INDPRO", "US", "鉱工業生産(前年比)", "%", "M", False,
@@ -125,7 +127,7 @@ INDICATORS = [
     _I("US_RATE", "US", "実効FF金利", "%", "D", True,
        [{"type": "nyfed"}, _dbn("FED/H15/RIFSPFF_N.B"), _fred("DFF")]),
     _I("US_10Y", "US", "10年国債利回り", "%", "D", False,
-       [_dbn("FED/H15/RIFLGFCY10_N.B"), _fred("DGS10")]),
+       [{"type": "merge", "parts": [_dbn("FED/H15/RIFLGFCY10_N.B"), {"type": "treasury"}]}, _fred("DGS10")]),
     # ---------------- 日本(総務省統計局・内閣府=DBnomics経由 / 日銀・財務省=直接)
     _I("JP_UNEMP", "JP", "完全失業率", "%", "M", True,
        [_dbn("STATJP/MIm/M.UR.B.PCT.SA"), _fred("LRUNTTTTJPM156S")], None, 1),
@@ -134,7 +136,7 @@ INDICATORS = [
     _I("JP_CORECPI", "JP", "コアCPI(生鮮除く・前年比)", "%", "M", True,
        [_dbn("STATJP/CPIm/733")], "yoy", 1),
     _I("JP_GDP", "JP", "実質GDP(前期比)", "%", "Q", True,
-       [_dbn("ESRI/nritu-jk/GDP"), _fred("JPNRGDPEXP")], None, 1),
+       [_dbn("OECD/DSD_NAMAIN1@DF_QNA/Q.Y.JPN.S1.S1.B1GQ._Z._Z._Z.PC.L.G1.T0102"), _dbn("ESRI/nritu-jk/GDP")], None, 1),
     _I("JP_RATE", "JP", "無担保コール翌日物(日銀)", "%", "D", True,
        [{"type": "boj", "db": "FM01", "code": "STRDCLUCON"}, _bis("JP")], None, 3),
     _I("JP_10Y", "JP", "10年国債利回り(財務省)", "%", "D", False,
@@ -155,17 +157,17 @@ INDICATORS = [
        [{"type": "boe", "code": "IUMAMNPY"}, _fred("IRLTLT01GBM156N")]),
     # ---------------- フランス(Eurostat・ECB=直接)
     _I("FR_UNEMP", "FR", "失業率", "%", "M", True, [_eurostat_unemp("FR"), _fred("LRHUTTTTFRM156S")], None, 1),
-    _I("FR_CPI", "FR", "HICP(前年比)", "%", "M", True, [_eurostat_hicp("FR")], None, 1),
+    _I("FR_CPI", "FR", "HICP(前年比)", "%", "M", True, [{"type": "merge", "parts": [_eurostat_hicp("FR"), _eurostat_hicp18("FR")]}], None, 1),
     _I("FR_GDP", "FR", "実質GDP(前期比)", "%", "Q", True, [_eurostat_gdp("FR")], None, 1),
-    _I("FR_INDPRO", "FR", "鉱工業生産(前年比)", "%", "M", False, [_ecb_ip("FR"), _eurostat_ip("FR")], "yoy", 1),
-    _I("FR_RATE", "FR", "ECB預金ファシリティ金利", "%", "D", True, [ECB_DFR]),
+    _I("FR_INDPRO", "FR", "鉱工業生産(前年比)", "%", "M", False, [_eurostat_ip("FR")], "yoy", 1),
+    _I("FR_RATE", "FR", "ECB預金ファシリティ金利(月末時点)", "%", "M", True, [ECB_DFR], "ffill_m"),
     _I("FR_10Y", "FR", "10年国債利回り(月平均)", "%", "M", False, [_ecb10y("FR"), _fred("IRLTLT01FRM156N")]),
     # ---------------- ドイツ(Eurostat・ECB=直接)
     _I("DE_UNEMP", "DE", "失業率", "%", "M", True, [_eurostat_unemp("DE"), _fred("LRHUTTTTDEM156S")], None, 1),
-    _I("DE_CPI", "DE", "HICP(前年比)", "%", "M", True, [_eurostat_hicp("DE")], None, 1),
+    _I("DE_CPI", "DE", "HICP(前年比)", "%", "M", True, [{"type": "merge", "parts": [_eurostat_hicp("DE"), _eurostat_hicp18("DE")]}], None, 1),
     _I("DE_GDP", "DE", "実質GDP(前期比)", "%", "Q", True, [_eurostat_gdp("DE")], None, 1),
-    _I("DE_INDPRO", "DE", "鉱工業生産(前年比)", "%", "M", False, [_ecb_ip("DE"), _eurostat_ip("DE")], "yoy", 1),
-    _I("DE_RATE", "DE", "ECB預金ファシリティ金利", "%", "D", True, [ECB_DFR]),
+    _I("DE_INDPRO", "DE", "鉱工業生産(前年比)", "%", "M", False, [_eurostat_ip("DE")], "yoy", 1),
+    _I("DE_RATE", "DE", "ECB預金ファシリティ金利(月末時点)", "%", "M", True, [ECB_DFR], "ffill_m"),
     _I("DE_10Y", "DE", "10年国債利回り(月平均)", "%", "M", False, [_ecb10y("DE"), _fred("IRLTLT01DEM156N")]),
     # ---------------- オーストラリア(豪準備銀行の統計表=直接。元データは豪統計局)
     _I("AU_UNEMP", "AU", "失業率", "%", "M", True, [_rba("h5-data", "GLFSURSA"), _fred("LRUNTTTTAUM156S")], None, 1),
@@ -180,7 +182,7 @@ INDICATORS = [
          "ids": ["NBS/M_A010101/A01010101", "NBS/M_A01010G/A01010G01", "NBS/M_A01010J/A01010J01"]}], None, 1),
     _I("CN_INDPRO", "CN", "工業付加価値(前年比)", "%", "M", False,
        [_dbn("NBS/M_A0201/A020101")], None, 1),
-    _I("CN_GDP", "CN", "実質GDP成長率(年次)", "%", "A", True,
-       [{"type": "dbnomics_multi", "offset": 100.0, "ids": ["NBS/A_A020201/A02020101"]}], None, 1),
+    _I("CN_GDP", "CN", "実質GDP(前年同期比)", "%", "Q", True,
+       [_dbn("OECD/DSD_NAMAIN1@DF_QNA/Q.Y.CHN.S1.S1.B1GQ._Z._Z._Z.PC.L.GY.T0102")], None, 1),
     _I("CN_RATE", "CN", "政策金利(LPR 1年)", "%", "M", True, [_bis("CN")], None, 2),
 ]

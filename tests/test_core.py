@@ -86,6 +86,18 @@ def test_transform():
     assert an.transform(ser, "diff", "M")[0][1] == 0.5
     assert len(an.transform(mk(10, 3), "yoy", "Q")) == 6
 
+def test_ffill_and_bls_treasury():
+    from datetime import date
+    r = an.ffill_monthly([("2024-06-12", 3.75), ("2024-09-18", 3.5)], today=date(2024, 11, 5))
+    assert r == [("2024-06-01", 3.75), ("2024-07-01", 3.75), ("2024-08-01", 3.75), ("2024-09-01", 3.5),
+                 ("2024-10-01", 3.5), ("2024-11-01", 3.5)]
+    x = {"seriesID": "X", "data": [{"year": "2026", "period": "M10", "value": "4.1"},
+                                   {"year": "2026", "period": "M13", "value": "9"},
+                                   {"year": "2026", "period": "M09", "value": "4.2"}]}
+    assert s.parse_bls_series(x) == [("2026-09-01", 4.2), ("2026-10-01", 4.1)]
+    xml = b"""<feed xmlns="http://www.w3.org/2005/Atom" xmlns:m="http://schemas.microsoft.com/ado/2007/08/dataservices/metadata" xmlns:d="http://schemas.microsoft.com/ado/2007/08/dataservices"><entry><content><m:properties><d:NEW_DATE>2026-11-26T00:00:00</d:NEW_DATE><d:BC_10YEAR>4.12</d:BC_10YEAR></m:properties></content></entry></feed>"""
+    assert s.parse_treasury_xml(xml) == [("2026-11-26", 4.12)]
+
 def test_summary_and_cut():
     ser = [(f"{2014 + i // 12}-{i % 12 + 1:02d}-01", float(i)) for i in range(150)]  # 2014-01〜2026-06
     sm = an.summarize(ser)
@@ -122,13 +134,13 @@ def test_engine_fallback_and_status():
     assert "USD/JPY" in d["fx"] and d["fx"]["USD/JPY"]["live"] == 150.0
     assert d["stocks"]["N225"]["src"].startswith("二次(Yahoo)")
     assert d["stocks"]["FTSE"]["src"].startswith("二次(Stooq)")      # Yahoo失敗→Stooq
-    assert d["ind"]["US_UNEMP"]["fallback_used"] is True              # DBnomics失敗→FRED
+    assert "US_UNEMP" not in d["ind"]                                  # BLS・DBnomicsとも失敗→未取得
     assert d["ind"]["GB_RATE"]["src"].startswith("一次(BIS")           # BoE失敗→BIS
     assert d["ind"]["FR_UNEMP"]["src"].startswith("一次")              # Eurostat
     assert d["status"]["指標:アメリカ 鉱工業生産(前年比)"]["ok"] is False  # 全滅は失敗として記録
     assert len(d["news"]) > 5 and d["updated"]
     e2 = Engine(path=p, fetchers=Fake())                              # キャッシュ復元
-    assert e2.data["ind"]["US_UNEMP"]["series"]
+    assert e2.data["ind"]["FR_UNEMP"]["series"]
 
 def test_catalog_integrity():
     ids = [i["id"] for i in cat.INDICATORS]
