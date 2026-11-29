@@ -25,7 +25,7 @@ for u in sys.argv[1:]:
                 print(f'{d.get("provider_code")}/{d.get("code")} | {d.get("name","")[:90]} | n={d.get("nb_matching_series")}')
     elif u.startswith("DSL:"):
         prov, _, kw = u[4:].partition("|")
-        j = js(f"https://api.db.nomics.world/v22/datasets/{prov}?limit=1000")
+        j = js(f"https://api.db.nomics.world/v22/datasets/{prov}?limit=500")
         if j:
             for d in j["datasets"]["docs"]:
                 if not kw or all(k.lower() in (d["code"] + " " + d.get("name", "")).lower() for k in kw.split("+")):
