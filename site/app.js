@@ -45,12 +45,13 @@ function summarize(series) {
 }
 function isStale(date, freq) {
   const days = (Date.now() - Date.parse(date)) / 864e5;
-  return days > ({ D: 14, M: 150, Q: 280 }[freq] || 150);
+  return days > ({ D: 14, M: 150, Q: 280, A: 560 }[freq] || 150);
 }
 const staleMark = (date, freq) => (isStale(date, freq) ? ' <span class="badge stale" title="最新値が古く、取得元で更新が止まっている可能性があります">古い</span>' : "");
 function periodLabel(d, freq) {
   if (freq === "Q") { const m = +d.slice(5, 7); return `${d.slice(0, 4)} Q${Math.floor((m - 1) / 3) + 1}`; }
   if (freq === "M") return d.slice(0, 7);
+  if (freq === "A") return d.slice(0, 4) + "年";
   return d;
 }
 function inCountry(cc) {

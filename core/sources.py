@@ -68,6 +68,18 @@ def parse_period(s: str) -> str | None:
     m = re.fullmatch(r"(\d{4})/(\d{1,2})/(\d{1,2})", s)
     if m:
         return f"{m.group(1)}-{int(m.group(2)):02d}-{int(m.group(3)):02d}"
+    m = re.fullmatch(r"(\d{1,2})/(\d{1,2})/(\d{4})", s)          # RBA: dd/mm/yyyy
+    if m:
+        return f"{m.group(3)}-{int(m.group(2)):02d}-{int(m.group(1)):02d}"
+    m = re.fullmatch(r"(\d{4}) ([A-Za-z]{3})", s)                  # ONS: 2024 JAN
+    if m and m.group(2).lower() in _MONTHS:
+        return f"{m.group(1)}-{_MONTHS[m.group(2).lower()]:02d}-01"
+    m = re.fullmatch(r"(\d{4}) Q([1-4])", s)                       # ONS: 2024 Q1
+    if m:
+        return f"{m.group(1)}-{(int(m.group(2)) - 1) * 3 + 1:02d}-01"
+    m = re.fullmatch(r"(\d{4})(\d{2})(\d{2})", s)                  # BoJ: 20250131
+    if m:
+        return f"{m.group(1)}-{m.group(2)}-{m.group(3)}"
     return None
 
 
@@ -94,7 +106,7 @@ def fetch_fred(series_id: str, since: str = "2014-01-01"):
     """FRED(セントルイス連銀)。APIキー不要のCSVエンドポイント。"""
     url = ("https://fred.stlouisfed.org/graph/fredgraph.csv?id="
            f"{urllib.parse.quote(series_id)}&cosd={since}")
-    return parse_fred_csv(http_text(url))
+    return parse_fred_csv(http_text(url, timeout=15))
 
 
 def parse_fred_csv(text: str):
@@ -108,6 +120,106 @@ def parse_fred_csv(text: str):
     res = _clean(out)
     if not res:
         raise ValueError("FRED: no data")
+    return res
+
+
+def fetch_dbnomics_multi(series_ids, offset: float = 0.0):
+    """年代ごとに分かれた系列(中国国家統計局など)を連結。offset は値から引く数(前年同月=100 → 前年比%)。"""
+    merged = {}
+    errs = []
+    for sid in series_ids:
+        try:
+            for d, v in fetch_dbnomics(sid):
+                merged[d] = v - offset
+        except Exception as e:  # noqa: BLE001
+            errs.append(f"{sid}:{e!r}")
+    if not merged:
+        raise ValueError("DBnomics multi: " + " | ".join(errs))
+    return sorted(merged.items())
+
+
+def fetch_ons(path: str):
+    """英国統計局(ONS)時系列JSON。例 path='employmentandlabourmarket/peoplenotinwork/unemployment/timeseries/mgsx/lms'"""
+    js = json.loads(http_text(f"https://www.ons.gov.uk/{path}/data"))
+    return parse_ons(js)
+
+
+def parse_ons(js: dict):
+    rows = js.get("months") or js.get("quarters") or js.get("years") or []
+    res = _clean([(parse_period(r.get("date", "")), _num(r.get("value"))) for r in rows])
+    if not res:
+        raise ValueError("ONS: no data")
+    return res
+
+
+def fetch_boj(db: str, code: str, since: str = "201401"):
+    """日本銀行 時系列統計データ検索サイト API。例 db='FM01', code='STRDCLUCON'(無担保コール翌日物)"""
+    url = ("https://www.stat-search.boj.or.jp/api/v1/getDataCode?format=json&lang=en"
+           f"&db={db}&code={urllib.parse.quote(code)}&startDate={since}")
+    out = {}
+    pos = None
+    for _ in range(20):
+        js = json.loads(http_text(url + (f"&startPosition={pos}" if pos else "")))
+        if js.get("STATUS") != 200:
+            raise ValueError(f"BoJ: {js.get('MESSAGE')}")
+        for rs in js.get("RESULTSET", []):
+            vals = rs.get("VALUES", {})
+            for d, v in zip(vals.get("SURVEY_DATES", []), vals.get("VALUES", [])):
+                out[parse_period(str(d))] = _num(v)
+        pos = js.get("NEXTPOSITION")
+        if not pos:
+            break
+    res = _clean(out.items())
+    if not res:
+        raise ValueError("BoJ: no data")
+    return res
+
+
+_ERA = {"M": 1867, "T": 1911, "S": 1925, "H": 1988, "R": 2018}
+
+
+def fetch_mof_jgb(col: int = 10):
+    """財務省 国債金利情報(全期間CSV)。和暦日付。col=10 は10年。"""
+    raw = http_get("https://www.mof.go.jp/jgbs/reference/interest_rate/data/jgbcm_all.csv", timeout=60)
+    return parse_mof_jgb(raw.decode("cp932", "replace"), col)
+
+
+def parse_mof_jgb(text: str, col: int = 10):
+    out = []
+    for r in csv.reader(io.StringIO(text)):
+        if len(r) <= col:
+            continue
+        m = re.fullmatch(r"([MTSHR])(\d+)\.(\d+)\.(\d+)", r[0].strip())
+        if not m:
+            continue
+        y = _ERA[m.group(1)] + int(m.group(2))
+        if y < 2014:
+            continue
+        out.append((f"{y}-{int(m.group(3)):02d}-{int(m.group(4)):02d}", _num(r[col])))
+    res = _clean(out)
+    if not res:
+        raise ValueError("MOF: no data")
+    return res
+
+
+def fetch_nyfed_effr(since: str = "2014-01-01"):
+    """ニューヨーク連銀 実効FF金利(EFFR)。"""
+    url = ("https://markets.newyorkfed.org/api/rates/unsecured/effr/search.json?"
+           f"startDate={since}&endDate={date.today().isoformat()}")
+    js = json.loads(http_text(url, timeout=60))
+    res = _clean([(r.get("effectiveDate"), _num(r.get("percentRate"))) for r in js.get("refRates", [])])
+    if not res:
+        raise ValueError("NYFed: no data")
+    return res
+
+
+def fetch_bis_cbpol(cc: str, freq: str = "M"):
+    """BIS 各国中銀の政策金利(各中銀の公表値を収録)。"""
+    url = f"https://stats.bis.org/api/v2/data/dataflow/BIS/WS_CBPOL/1.0/{freq}.{cc}?format=csv&startPeriod=2014-01"
+    rd = csv.DictReader(io.StringIO(http_text(url)))
+    res = _clean([(parse_period(r.get("TIME_PERIOD", "")), _num(r.get("OBS_VALUE"))) for r in rd])
+    if not res:
+        raise ValueError("BIS: no data")
     return res
 
 
@@ -136,7 +248,7 @@ def fetch_eurostat(dataset: str, params: dict, since: str = "2014-01"):
     q.update({"format": "JSON", "lang": "EN", "sinceTimePeriod": since})
     url = ("https://ec.europa.eu/eurostat/api/dissemination/statistics/1.0/data/"
            f"{dataset}?{urllib.parse.urlencode(q)}")
-    return parse_jsonstat(json.loads(http_text(url)))
+    return parse_jsonstat(json.loads(http_text(url, timeout=90)))
 
 
 def parse_jsonstat(js: dict):

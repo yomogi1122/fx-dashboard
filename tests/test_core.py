@@ -11,6 +11,16 @@ def test_periods():
     assert s.parse_period("05-Mar-2020") == "2020-03-05"
     assert s.parse_period("garbage") is None
 
+def test_new_parsers():
+    assert s.parse_period("31/10/2026") == "2026-10-31"
+    assert s.parse_period("2024 JAN") == "2024-01-01"
+    assert s.parse_period("1955 Q2") == "1955-04-01"
+    assert s.parse_period("20250131") == "2025-01-31"
+    js = {"years": [{"date": "2020", "value": "1"}], "months": [{"date": "2024 FEB", "value": "4.2"}], "quarters": []}
+    assert s.parse_ons(js) == [("2024-02-01", 4.2)]
+    t = "国債金利情報,,\n基準日,1年,2年,3年,4年,5年,6年,7年,8年,9年,10年\nH25.1.4,0.1,0.1,0.1,0.1,0.1,0.1,0.1,0.1,0.1,0.8\nR8.10.30,1.659,1.875,1.982,2.135,2.237,2.32,2.424,2.568,2.69,2.817\nR8.10.31,-,-,-,-,-,-,-,-,-,-\n"
+    assert s.parse_mof_jgb(t, 10) == [("2026-10-30", 2.817)]
+
 def test_fred():
     r = s.parse_fred_csv("observation_date,UNRATE\n2024-01-01,3.7\n2024-02-01,.\n2024-03-01,3.8\n")
     assert r == [("2024-01-01", 3.7), ("2024-03-01", 3.8)]
@@ -92,7 +102,7 @@ class Fake:
         return [("2020-01-02", 1.0), (today, 2.0)], {"regularMarketPrice": 150.0, "chartPreviousClose": 149.0}
     def fetch_stooq(self, sym): return [("2020-01-02", 5.0), (time.strftime("%Y-%m-%d"), 6.0)]
     def fetch_fred(self, i):
-        if i == "FEDFUNDS": raise RuntimeError("boom")
+        if i == "INDPRO": raise RuntimeError("boom")
         return mk(140, v=100)
     def fetch_dbnomics(self, i): raise RuntimeError("404")
     def fetch_eurostat(self, d, p): return mk(140, v=5, inc=0.01)
@@ -100,6 +110,7 @@ class Fake:
     def fetch_boe(self, c): raise RuntimeError("blocked")
     def fetch_rba(self, t, i): return mk(140, v=3, inc=0.01)
     def fetch_feed(self, u): return [{"title": "T " + u, "link": u, "time": "2024-09-01T00:00:00+00:00"}]
+    def fetch_bis_cbpol(self, cc): return mk(140, v=1, inc=0.01)
     def fetch_html_links(self, u, m): return [{"title": "PBoC", "link": "http://p", "time": ""}]
 
 def test_engine_fallback_and_status():
@@ -112,9 +123,9 @@ def test_engine_fallback_and_status():
     assert d["stocks"]["N225"]["src"].startswith("二次(Yahoo)")
     assert d["stocks"]["FTSE"]["src"].startswith("二次(Stooq)")      # Yahoo失敗→Stooq
     assert d["ind"]["US_UNEMP"]["fallback_used"] is True              # DBnomics失敗→FRED
-    assert d["ind"]["GB_RATE"]["src"].startswith("二次")               # BoE失敗→FRED
+    assert d["ind"]["GB_RATE"]["src"].startswith("一次(BIS")           # BoE失敗→BIS
     assert d["ind"]["FR_UNEMP"]["src"].startswith("一次")              # Eurostat
-    assert d["status"]["指標:アメリカ FF金利(実効)"]["ok"] is False    # 全滅は失敗として記録
+    assert d["status"]["指標:アメリカ 鉱工業生産(前年比)"]["ok"] is False  # 全滅は失敗として記録
     assert len(d["news"]) > 5 and d["updated"]
     e2 = Engine(path=p, fetchers=Fake())                              # キャッシュ復元
     assert e2.data["ind"]["US_UNEMP"]["series"]

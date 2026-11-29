@@ -18,8 +18,10 @@ TTL_IND = 3 * 3600      # 経済指標は月次/四半期なので3時間キャ�
 TTL_FXHIST = 6 * 3600   # ECBの長期履歴は6時間キャッシュ
 KEEP_YEARS = 10
 
-TIER = {"ecb": "一次(公式API)", "eurostat": "一次(公式API)", "boe": "一次(公式API)",
-        "rba": "一次(公式API)", "dbnomics": "一次(DBnomics経由)", "fred": "二次(FRED)",
+TIER = {"ecb": "一次(ECB)", "eurostat": "一次(Eurostat)", "boe": "一次(イングランド銀行)",
+        "rba": "一次(豪準備銀行)", "ons": "一次(英国統計局)", "boj": "一次(日本銀行)", "mof": "一次(財務省)",
+        "nyfed": "一次(NY連銀)", "bis": "一次(BIS・各中銀公表値)",
+        "dbnomics": "一次(DBnomics経由)", "dbnomics_multi": "一次(DBnomics経由)", "fred": "二次(FRED)",
         "yahoo": "二次(Yahoo)", "stooq": "二次(Stooq)"}
 
 
@@ -138,6 +140,18 @@ class Engine:
             return self.f.fetch_boe(s["code"])
         if t == "rba":
             return self.f.fetch_rba(s["table"], s["series"])
+        if t == "ons":
+            return self.f.fetch_ons(s["path"])
+        if t == "boj":
+            return self.f.fetch_boj(s["db"], s["code"])
+        if t == "mof":
+            return self.f.fetch_mof_jgb(s.get("col", 10))
+        if t == "nyfed":
+            return self.f.fetch_nyfed_effr()
+        if t == "bis":
+            return self.f.fetch_bis_cbpol(s["cc"])
+        if t == "dbnomics_multi":
+            return self.f.fetch_dbnomics_multi(s["ids"], s.get("offset", 0.0))
         raise ValueError(f"unknown source type {t}")
 
     def job_indicator(self, ind, force=False):
@@ -155,7 +169,8 @@ class Engine:
                 with self.lock:
                     self.data["ind"][ind["id"]] = {
                         "series": series, "src": TIER[s["type"]], "src_id": s.get("id") or s.get("key")
-                        or s.get("dataset") or s.get("code") or s.get("series"),
+                        or s.get("dataset") or s.get("code") or s.get("series") or s.get("path")
+                        or (s.get("ids") or [None])[-1] or s.get("cc") or s["type"],
                         "fetched": time.time(), "fallback_used": s is not ind["sources"][0]}
                 self._status(f"指標:{cat.COUNTRIES[ind['country']]} {ind['name']}", True,
                              f"{TIER[s['type']]} / 最新 {series[-1][0]}")
