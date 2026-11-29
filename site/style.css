@@ -133,6 +133,7 @@ tr.fail td { color: var(--text-2); }
 .stars { color: var(--star); white-space: nowrap; }
 .cal { border-left: 3px solid var(--accent); }
 .cal .tbl { margin-bottom: 8px; }
+.cal tr.hi td:first-child { border-left: 3px solid var(--star); }
 .cal h4 { margin: 10px 0 4px; font-size: 13px; color: var(--text-2); }
 .cal-more summary { cursor: pointer; margin: 6px 0; color: var(--accent); }
 .cal-note { font-size: 12px; margin: 6px 0 0; }

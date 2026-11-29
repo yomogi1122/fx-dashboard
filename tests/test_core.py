@@ -220,72 +220,79 @@ def test_engine_translation_failure_keeps_original():
     assert e.data["news"] and all("title_ja" not in n for n in e.data["news"] if n["title"].startswith("T "))
     assert e.data["status"]["ニュース翻訳"]["ok"] is False
 
-CAL_TEXT = """<html><body><h2>経済指標カレンダー</h2>
-<table><tr><th>発表</th><th>経済指標</th><th>重要度</th><th>予想</th><th>結果</th></tr>
-<tr><td>11/2809:30</td><td>直近の指標</td><td></td><td></td><td></td></tr></table>
-<h3>11/29 (日)</h3>
-<table>
-<tr><th>発表 / 11/29 (日)</th><th>経済指標 / 11/29 (日)</th><th>重要度 / 11/29 (日)</th><th>前回(修正) / 11/29 (日)</th><th>予想 / 11/29 (日)</th><th>結果 / 11/29 (日)</th></tr>
-<tr><td>08:30</td><td><img alt="日本" src="/f/jp.png">11月 東京消費者物価指数(コア)</td><td>★★★</td><td>2.6%</td><td>2.9%</td><td>3.0%</td></tr>
-<tr><td>09:00</td><td>低重要度の指標</td><td>★</td><td>1</td><td>1</td><td></td></tr>
-<tr><td>22:30</td><td><img alt="アメリカ" src="/f/us.png">11月 雇用統計 [非農業部門雇用者数]</td><td>★★★★★</td><td>15.0万人</td><td>18.0万人</td><td></td></tr>
-<tr><td>22:30</td><td><img alt="アメリカ" src="/f/us.png">11月 失業率</td><td>★★★★</td><td>4.1%</td><td>4.1%</td><td></td></tr>
-</table>
-<table>
-<tr><th>発表 / 11/30 (月)</th><th>経済指標 / 11/30 (月)</th><th>重要度 / 11/30 (月)</th><th>前回</th><th>予想</th><th>結果</th></tr>
-<tr><td>10:30</td><td>中国 11月 製造業PMI</td><td>★★★</td><td>49.3</td><td>49.5</td><td></td></tr>
-</table></body></html>"""
+FF = json.dumps([
+ {"title": "Non-Farm Employment Change", "country": "USD", "date": "2026-12-04T08:30:00-05:00", "impact": "High", "forecast": "180K", "previous": "150K"},
+ {"title": "Core CPI m/m", "country": "USD", "date": "2026-12-10T08:30:00-05:00", "impact": "High", "forecast": "0.3%", "previous": "0.2%"},
+ {"title": "Flash Manufacturing PMI", "country": "GBP", "date": "2026-11-23T09:30:00+00:00", "impact": "Medium", "forecast": "50.1", "previous": "49.9"},
+ {"title": "German Prelim CPI m/m", "country": "EUR", "date": "2026-11-27T08:00:00+01:00", "impact": "High", "forecast": "0.2%", "previous": "0.3%"},
+ {"title": "Fed Chair Powell Speaks", "country": "USD", "date": "2026-12-02T13:00:00-05:00", "impact": "Medium"},
+ {"title": "Bank Holiday", "country": "JPY", "date": "2026-11-23T00:00:00+09:00", "impact": "Holiday"},
+ {"title": "Building Consents m/m", "country": "NZD", "date": "2026-11-30T10:45:00+13:00", "impact": "High"},
+ {"title": "Trade Balance", "country": "CNY", "date": "2026-12-07T10:00:00+08:00", "impact": "Low"},
+ {"title": "Mystery Index q/q", "country": "AUD", "date": "2026-12-03T08:30:00+11:00", "impact": "Medium", "forecast": "0.5%", "previous": "0.4%"},
+])
 
-def _cal(html):
-    import datetime
-    from core import ycal
-    return ycal.parse_calendar(html, datetime.date(2026, 11, 29))
+def test_ffcal_parse_filters_and_jst():
+    from core import ffcal
+    items = ffcal.parse(FF.encode())
+    names = [i["name_en"] for i in items]
+    assert "Bank Holiday" not in names and "Building Consents m/m" not in names and "Trade Balance" not in names  # Holiday/Low/対象外通貨は除外
+    assert {i["impact"] for i in items} == {"High", "Medium"}
+    nfp = next(i for i in items if i["name_en"].startswith("Non-Farm"))
+    assert (nfp["date"], nfp["time"]) == ("2026-12-04", "22:30")                  # 米東部 8:30 → 日本時間 22:30
+    assert nfp["country"] == "US" and nfp["country_name"] == "アメリカ" and nfp["stars"] == 3 and nfp["impact_ja"] == "高"
+    assert [i["date"] + i["time"] for i in items] == sorted(i["date"] + i["time"] for i in items)
 
-def test_ycal_text_stars():
-    items, diag = _cal(CAL_TEXT)
-    assert [(i["date"], i["time"], i["stars"]) for i in items] == [
-        ("2026-11-29", "08:30", 3), ("2026-11-29", "22:30", 5),
-        ("2026-11-29", "22:30", 4), ("2026-11-30", "10:30", 3)]
-    jp = items[0]
-    assert jp["country"] == "JP" and jp["name"] == "11月 東京消費者物価指数(コア)" and jp["forecast"] == "2.9%" and jp["actual"] == "3.0%"
-    assert items[1]["country"] == "US" and items[3]["country"] == "CN" and items[3]["name"] == "11月 製造業PMI"  # 先頭の国名を分離
-    assert all(i["stars"] >= 3 for i in items) and diag["with_stars"] == 5   # ★1の行は除外、「直近」表(★なし)は無視
+def test_ffcal_japanese_names():
+    from core import ffcal
+    items = {i["name_en"]: i for i in ffcal.parse(FF.encode())}
+    assert items["Non-Farm Employment Change"]["name"] == "非農業部門雇用者数変化"
+    assert items["Core CPI m/m"]["name"] == "コアCPI 前月比"
+    assert items["Flash Manufacturing PMI"]["name"] == "製造業PMI(速報値)"
+    de = items["German Prelim CPI m/m"]
+    assert de["name"] == "消費者物価指数(CPI) 前月比(速報値)" and de["country"] == "DE" and de["country_name"] == "ドイツ"
+    assert items["Fed Chair Powell Speaks"]["name"] == "パウエルFRB議長の発言"
+    assert items["Mystery Index q/q"]["name"] == ""                                # 辞書に無い → 後段で機械翻訳
+    assert ffcal.to_japanese("FOMC Statement") == ("FOMC声明", None)
 
-def test_ycal_star_icons():
-    img = CAL_TEXT.replace("★★★★★", '<img alt="重要度5" src="s5.png">').replace("★★★★", '<span class="star on"></span>' * 4).replace("★★★", '<i class="icoStar3"></i>').replace("★", '<i class="icoStar1"></i>')
-    items, _ = _cal(img)
-    assert sorted(i["stars"] for i in items) == [3, 3, 4, 5]
+class _CalF(Fake):
+    calls = 0
+    body = FF.encode()
+    def fetch_ff_calendar(self):
+        from core import ffcal
+        type(self).calls += 1
+        if self.body is None: raise OSError("429")
+        return ffcal.parse(self.body)
 
-def test_ycal_rowspan_time_omitted():
-    html = ("<table><tr><th>発表 / 11/29 (日)</th><th>経済指標</th><th>重要度</th><th>予想</th></tr>"
-            "<tr><td>22:30</td><td>A指標</td><td>★★★</td><td>1</td></tr>"
-            "<tr><td>B指標</td><td>★★★★</td><td>2</td></tr></table>")
-    items, _ = _cal(html)
-    assert [(i["time"], i["name"]) for i in items] == [("22:30", "A指標"), ("22:30", "B指標")]
-
-def test_ycal_unreadable_raises():
-    from core import ycal
-    class R:  # 表が無い(JS描画)ページ
-        pass
-    try:
-        ycal.fetch(lambda url, headers=None: "<html><body><div id=app></div></body></html>".encode())
-        assert False, "must raise"
-    except ValueError as e:
-        assert "JavaScript" in str(e) and "★判定できた行=0" in str(e)
-
-def test_engine_calendar_keep_previous_on_failure():
-    class F(Fake):
-        ok = True
-        def fetch_yahoo_calendar(self):
-            if not self.ok: raise ValueError("boom")
-            return [{"date": "2026-11-29", "time": "22:30", "country": "US", "name": "雇用統計", "stars": 5}]
-    f = F()
-    e = Engine(path=os.path.join(tempfile.mkdtemp(), "c2.json"), fetchers=f)
+def test_engine_calendar_translate_cache_and_failure():
+    from core import engine as eg
+    sent = []
+    def fake_tr(titles):
+        sent.append(list(titles))
+        return {t: "謎の指数 前期比" for t in titles}, "ok"
+    f = _CalF()
+    e = Engine(path=os.path.join(tempfile.mkdtemp(), "cal.json"), fetchers=f, translator=fake_tr)
     e.job_calendar()
-    assert e.data["calendar"]["items"][0]["stars"] == 5 and e.data["status"]["経済指標カレンダー(Yahoo)"]["ok"]
-    f.ok = False
-    e.job_calendar()                                   # 失敗しても前回分を残し、状況はNG
-    assert e.data["calendar"]["items"] and not e.data["status"]["経済指標カレンダー(Yahoo)"]["ok"]
+    items = {i["name_en"]: i for i in e.data["calendar"]["items"]}
+    assert items["Mystery Index q/q"]["name"] == "謎の指数 前期比" and items["Mystery Index q/q"]["mt"] is True
+    assert items["Core CPI m/m"]["name"] == "コアCPI 前月比" and not items["Core CPI m/m"].get("mt")
+    assert sent == [["Mystery Index q/q"]] and e.data["status"][eg.CAL_STATUS]["ok"]
+    e.job_calendar()                                          # 30分以内は再取得しない
+    assert type(f).calls == 1
+    e.data["calendar"]["fetched"] -= eg.TTL_CAL + 1           # 期限切れ → 再取得するが、訳は再利用(再翻訳しない)
+    e.job_calendar()
+    assert type(f).calls == 2 and sent == [["Mystery Index q/q"]]
+    _CalF.body = None                                         # 取得失敗 → 前回分を残し、状況はNG
+    e.data["calendar"]["fetched"] -= eg.TTL_CAL + 1
+    e.job_calendar()
+    assert e.data["calendar"]["items"] and not e.data["status"][eg.CAL_STATUS]["ok"]
+    _CalF.body = FF.encode()
+
+def test_engine_calendar_untranslated_marked():
+    e = Engine(path=os.path.join(tempfile.mkdtemp(), "cal2.json"), fetchers=_CalF(), translator=lambda ts: ({}, "全滅"))
+    e.job_calendar()
+    m = next(i for i in e.data["calendar"]["items"] if i["name_en"] == "Mystery Index q/q")
+    assert m["name"] == "Mystery Index q/q" and m["untranslated"] is True
 
 if __name__ == "__main__":
     fails = 0

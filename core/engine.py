@@ -15,10 +15,12 @@ from . import analysis as an
 from . import catalog as cat
 from . import sources as src
 from . import translate as tr
-from .ycal import MIN_STARS as _MIN_STARS
+from . import ffcal
 
 TTL_IND = 3 * 3600      # 経済指標は月次/四半期なので3時間キャッシュ
 TTL_FXHIST = 6 * 3600   # ECBの長期履歴は6時間キャッシュ
+TTL_CAL = 30 * 60       # 経済指標カレンダーは30分キャッシュ(無料フィードへのアクセスを控えめに)
+CAL_STATUS = "経済指標カレンダー(Forex Factory)"
 KEEP_YEARS = 10
 
 TIER = {"ecb": "一次(ECB)", "eurostat": "一次(Eurostat)", "boe": "一次(イングランド銀行)",
@@ -26,10 +28,6 @@ TIER = {"ecb": "一次(ECB)", "eurostat": "一次(Eurostat)", "boe": "一次(イ
         "nyfed": "一次(NY連銀)", "oecd": "一次(OECD・各国統計局公表値)", "bls": "一次(米労働統計局)", "treasury": "一次(米財務省)", "merge": "一次(複数公式統計を連結)", "bis": "一次(BIS・各中銀公表値)",
         "dbnomics": "一次(DBnomics経由)", "dbnomics_multi": "一次(DBnomics経由)", "fred": "二次(FRED)",
         "yahoo": "二次(Yahoo)", "stooq": "二次(Stooq)"}
-
-
-def cal_min_stars() -> int:
-    return _MIN_STARS
 
 
 def data_dir() -> str:
@@ -258,16 +256,43 @@ class Engine:
             with self.lock:
                 self.data["news"] = uniq
 
-    def job_calendar(self):
-        """Yahoo!ファイナンスの経済指標カレンダー(★3以上)。失敗時は前回分を残す"""
-        try:
-            rows = self._retry(lambda: self.f.fetch_yahoo_calendar())
-        except Exception as e:  # noqa: BLE001
-            self._status("経済指標カレンダー(Yahoo)", False, repr(e))
+    def job_calendar(self, force=False):
+        """Forex Factory の経済指標カレンダー(High・Medium)。名称は日本語化。失敗時は前回分を残す"""
+        old = self.data.get("calendar") or {}
+        if not force and old.get("source") == ffcal.SOURCE and time.time() - old.get("fetched", 0) < TTL_CAL:
+            self._status(CAL_STATUS, True, f"{len(old.get('items', []))}件(30分以内のため再取得せず)")
             return
+        try:
+            rows = self._retry(lambda: self.f.fetch_ff_calendar())
+        except Exception as e:  # noqa: BLE001
+            self._status(CAL_STATUS, False, repr(e))
+            return
+        # 辞書で訳せなかった名称は、前回の機械翻訳を再利用 → それでも無ければ翻訳
+        cache = {i["name_en"]: i["name"] for i in old.get("items", []) if i.get("mt") and i.get("name")}
+        need = []
+        for r in rows:
+            if r["name"]:
+                continue
+            if r["name_en"] in cache:
+                r["name"], r["mt"] = cache[r["name_en"]], True
+            else:
+                need.append(r["name_en"])
+        info = ""
+        if need:
+            try:
+                done, info = self.translate(list(dict.fromkeys(need)))
+            except Exception as e:  # noqa: BLE001
+                done, info = {}, repr(e)
+            for r in rows:
+                if not r["name"] and done.get(r["name_en"]):
+                    r["name"], r["mt"] = done[r["name_en"]], True
+        left = sum(1 for r in rows if not r["name"])
+        for r in rows:
+            r["name"] = r["name"] or r["name_en"]      # 訳せなければ原文のまま(画面に「原文のまま」と表示)
+            r["untranslated"] = r["name"] == r["name_en"] and not r.get("mt")
         with self.lock:
-            self.data["calendar"] = {"source": "Yahoo!ファイナンス(LINE FX・ミンカブ提供)", "fetched": time.time(), "items": rows}
-        self._status("経済指標カレンダー(Yahoo)", True, f"★{cal_min_stars()}以上 {len(rows)}件")
+            self.data["calendar"] = {"source": ffcal.SOURCE, "fetched": time.time(), "items": rows}
+        self._status(CAL_STATUS, True, f"High・Medium {len(rows)}件 / 日本語化できず {left}件 {info}".strip())
 
     def _attach_japanese(self, items):
         """見出しに日本語訳(title_ja)を付ける。日本語の見出しはそのまま、翻訳済みは前回分を再利用し、
