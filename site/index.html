@@ -2,6 +2,7 @@
 <html lang="ja">
 <head>
 <meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>FX・経済指標ダッシュボード</title>
 <meta name="description" content="日本・米国・英国・フランス・ドイツ・豪州・中国の為替、株価指数、経済指標、中央銀行ニュースを一次情報からまとめて表示">
@@ -35,6 +36,7 @@
 </header>
 
 <main>
+  <div id="render-err" class="notice" role="alert" hidden></div>
   <div id="notice" class="notice" hidden></div>
 
   <section id="tab-overview" class="tab on"></section>
@@ -115,7 +117,7 @@
   <p>追加データ: イールドカーブ=米財務省・財務省 / 投機筋ポジション(COT)=米CFTC / VIX・ドル指数・原油・金・株価先物=Yahoo Finance(二次) / 中央銀行の会合日程=各中銀の公式発表。</p>
 </footer>
 <div id="tip" class="tip" hidden></div>
-<div id="toast" class="toast" hidden></div>
+<div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
 <script src="extras.js"></script>
 <script src="app.js"></script>
 </body>

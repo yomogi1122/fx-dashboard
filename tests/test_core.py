@@ -3,6 +3,8 @@ from datetime import date, timedelta
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from core import sources as s, analysis as an, catalog as cat
 from core.engine import Engine
+import core.engine as _eng
+_eng.RETRY_SLEEP = 0   # 再試行の待ち時間をなくしてテストを速くする
 
 def test_periods():
     assert s.parse_period("2024-Q2") == "2024-04-01"
@@ -418,6 +420,32 @@ def test_fx_levels():
     assert an.fx_levels(mon)["prev_week_close"] == 153.0 and an.fx_levels(mon)["prev_close"] == 153.0   # 月曜: 前週終値=前週金曜の終値
     assert an.fx_levels(bars[:1]) is None
     assert an.fx_levels(bars[:2])["prev_week_close"] is None                                      # 前週のデータが無い場合
+
+def test_transform_missing_month_by_date():
+    ser = [(f"2024-{m:02d}-01", 100.0) for m in range(1, 13)] + [("2025-01-01", 102.0), ("2025-03-01", 110.0)]   # 2025-02 が欠測
+    ser = [(d, v + (i * 0)) for i, (d, v) in enumerate(ser)]
+    yoy = dict(an.transform(ser, "yoy", "M"))
+    assert abs(yoy["2025-03-01"] - 10.0) < 1e-9 and abs(yoy["2025-01-01"] - 2.0) < 1e-9
+    mom = dict(an.transform(ser, "mom", "M"))
+    assert "2025-03-01" not in mom                     # 前月が無い月は計算しない(2か月前との比較にならない)
+    assert abs(mom["2025-01-01"] - 2.0) < 1e-9
+
+def test_merge_partial_failure_is_failure():
+    class F(Fake):
+        def fetch_dbnomics(self, *a, **k): raise RuntimeError("down")
+    e = Engine(path=os.path.join(tempfile.mkdtemp(), "c.json"), fetchers=F())
+    try:
+        e._fetch_source({"type": "merge", "parts": [{"type": "dbnomics", "id": "x/y/z"}, {"type": "treasury"}]})
+    except Exception:
+        return
+    raise AssertionError("一部失敗でも成功扱いになった")
+
+def test_actual_skipped_for_revised():
+    from core import ffcal
+    from datetime import datetime
+    it = [{"date": "2026-11-20", "time": "08:50", "country": "JP", "name_en": "Revised GDP q/q", "impact": "High"}]
+    ffcal.attach_actuals(it, {"JP_GDP": {"series": [("2026-07-01", 0.3)], "decimals": 1, "src": "x"}}, datetime(2026, 11, 21, 0, 0))
+    assert "actual" not in it[0]
 
 if __name__ == "__main__":
     fails = 0

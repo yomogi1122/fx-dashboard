@@ -18,6 +18,7 @@ const $ = (s, r = document) => r.querySelector(s);
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 function fmt(v, dec = 2, sign = false) {
   if (v === null || v === undefined || !isFinite(v)) return "-";
+  if (Math.abs(v) < 0.5 * Math.pow(10, -dec)) v = 0;   // "-0.00" を出さない
   const s = Number(v).toLocaleString("ja-JP", { minimumFractionDigits: dec, maximumFractionDigits: dec });
   return sign && v > 0 ? "+" + s : s;
 }
@@ -204,8 +205,8 @@ function detailPanel(box, key, cfg) {
 }
 
 /* ------------------------------------------------------------ 各タブ */
-function fxRows() {
-  return S.data.fx_pairs.filter((p) => fxPairCountries(p).some(inCountry)).map((p) => {
+function fxRows(all = false) {
+  return (S.data.fx_pairs || []).filter((p) => all || fxPairCountries(p).some(inCountry)).map((p) => {
     const e = S.data.fx[p] || {}, sm = summarize(e.series), dec = fxDec(p);
     const liveOk = e.live && (!sm || Math.abs(e.live / sm.value - 1) < 0.05);
     const last = liveOk ? e.live : sm?.value, prev = liveOk ? e.live_prev : sm?.prev;
@@ -216,7 +217,7 @@ function fxRows() {
 function renderFx() {
   const rows = fxRows();
   $("#fx-table").innerHTML = `<table><thead><tr><th>通貨ペア</th><th class="n">現在値</th><th class="n">前日比</th><th class="n">当日高値</th><th class="n">当日安値</th><th class="n">前日終値</th><th class="n">前週終値</th></tr></thead><tbody>${
-    rows.map((r) => `<tr class="click ${S.sel.fx === r.p ? "sel" : ""}" data-k="${r.p}"><td><button type="button" class="star-btn" data-wl="${r.p}" title="ウォッチリストに追加/解除">${wl.has(r.p) ? "★" : "☆"}</button> <b>${pairHtml(r.p)}</b></td><td class="n"><b>${fmt(r.last, r.dec)}</b></td><td class="n">${chg(r.d, r.dec)}<br><small>${r.pct != null ? fmt(r.pct, 2, true) + "%" : ""}</small></td>${["day_high", "day_low", "prev_close", "prev_week_close"].map((k) => `<td class="n">${fmt(r.e.levels?.[k], r.dec)}</td>`).join("")}</tr>`).join("")
+    rows.map((r) => `<tr class="click ${S.sel.fx === r.p ? "sel" : ""}" data-k="${r.p}"><td><button type="button" class="star-btn" data-wl="${r.p}" aria-label="${esc(r.p)} をウォッチリストに追加/解除" title="ウォッチリストに追加/解除">${wl.has(r.p) ? "★" : "☆"}</button> <b>${pairHtml(r.p)}</b></td><td class="n"><b>${fmt(r.last, r.dec)}</b></td><td class="n">${chg(r.d, r.dec)}<br><small>${r.pct != null ? fmt(r.pct, 2, true) + "%" : ""}</small></td>${["day_high", "day_low", "prev_close", "prev_week_close"].map((k) => `<td class="n">${fmt(r.e.levels?.[k], r.dec)}</td>`).join("")}</tr>`).join("")
   }</tbody></table><p class="src">現在値・高値・安値・終値=Yahoo Finance の日足(参考・二次。現在値は日中値で約5分ごとに更新)。当日=最新の営業日、前週終値=前週最後の営業日の終値(土日・休場時は直近の営業日が「当日」)。下のチャートは欧州中央銀行(ECB)の日次参照レート(一次)で、クロス円はユーロ基準レートから算出。</p>`;
   bindRows("#fx-table", "fx", renderFx);
   $("#fx-table").querySelectorAll(".star-btn").forEach((b) => b.addEventListener("click", (ev) => { ev.stopPropagation(); wl.toggle(b.dataset.wl); renderFx(); }));
@@ -237,8 +238,13 @@ function stockLevels(series) {
 }
 // 最新日の1年前の日付以降で最初の値
 function yearAgo(series) {
-  const cut = cutYears(series || [], 1);
-  return cut.length ? cut[0][1] : null;
+  if (!series || !series.length) return null;
+  const last = series[series.length - 1][0], t = new Date(last + "T00:00:00Z");
+  t.setUTCFullYear(t.getUTCFullYear() - 1);
+  const key = t.toISOString().slice(0, 10);
+  let v = null;
+  for (const [d, x] of series) { if (d <= key) v = x; else break; }
+  return v;   // 1年前以前で最も新しい値(系列が1年に満たなければ null)
 }
 
 function renderStocks() {
@@ -264,14 +270,14 @@ const dayLabel = (iso) => { const [y, m, d] = iso.split("-").map(Number); return
 // 結果(公式統計から反映)。予想との比較を ▲(上振れ)/▼(下振れ) で示す。対応外の指標・未公表は「-」
 function actualHtml(i) {
   if (!i.actual) return '<span class="muted" title="未発表、または公式統計から自動で反映できない指標です">-</span>';
-  const num = (x) => parseFloat(String(x).replace(/[^0-9.\-]/g, "")), a = num(i.actual), f = num(i.forecast);
+  const num = (x) => parseFloat(String(x).replace(/\u2212/g, "-").replace(/[^0-9.\-]/g, "")), a = num(i.actual), f = num(i.forecast);
   const mark = isFinite(a) && isFinite(f) && a !== f ? (a > f ? ' <span class="up" title="予想より上">▲</span>' : ' <span class="down" title="予想より下">▼</span>') : "";
   return `<b title="${esc(i.actual_src || "")}">${esc(i.actual)}</b>${mark}`;
 }
 function calRows(items) {
   return items.map((i) => {
     const mt = i.mt ? ` <span class="badge" title="機械翻訳です。原文: ${esc(i.name_en)}">機械翻訳</span>` : i.untranslated ? ' <span class="badge stale" title="日本語にできなかったため原文のまま表示しています">原文のまま</span>' : "";
-    return `<tr class="${i.impact === "High" ? "hi" : ""}"><td>${esc(i.time)}</td><td>${esc(i.country_name || "")}</td><td>${esc(i.name)}${mt}</td><td class="stars" title="重要度: ${esc(i.impact_ja)}">${"★".repeat(i.stars)} <small>${esc(i.impact_ja)}</small></td><td class="n">${esc(i.prev || "-")}</td><td class="n">${esc(i.forecast || "-")}</td><td class="n">${actualHtml(i)}</td></tr>`;
+    return `<tr class="${i.impact === "High" ? "hi" : ""}"><td>${esc(i.time)}</td><td>${esc(i.country_name || "")}</td><td>${esc(i.name)}${mt}</td><td class="stars" title="重要度: ${esc(i.impact_ja)}">${"★".repeat(Math.max(0, i.stars))} <small>${esc(i.impact_ja)}</small></td><td class="n">${esc(i.prev || "-")}</td><td class="n">${esc(i.forecast || "-")}</td><td class="n">${actualHtml(i)}</td></tr>`;
   }).join("");
 }
 function calTable(items) {
@@ -330,10 +336,11 @@ function newsTime(t) {
   const d = new Date(t); if (isNaN(d)) return "";
   return d.toLocaleString("ja-JP", { timeZone: "Asia/Tokyo", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" });
 }
-function newsItems(limit) {
-  const q = ($("#news-q")?.value || "").toLowerCase(), kind = $("#news-kind")?.value || "";
-  return (S.data.news || []).filter((n) => inCountry(n.country) && (!kind || n.tier === kind) && (!q || `${n.title_ja || ""} ${n.title}`.toLowerCase().includes(q))).slice(0, limit);
+function newsItems(limit, filtered = false) {
+  const q = filtered ? ($("#news-q")?.value || "").toLowerCase() : "", kind = filtered ? ($("#news-kind")?.value || "") : "";
+  return (S.data.news || []).filter((n) => n && n.title && inCountry(n.country) && (!kind || n.tier === kind) && (!q || `${n.title_ja || ""} ${n.title}`.toLowerCase().includes(q))).slice(0, limit);
 }
+function safeUrl(u) { return /^https?:\/\//i.test(String(u || "")) ? String(u) : ""; }
 const HAS_JA = /[\u3040-\u30ff\u3400-\u9fff]/;
 function newsHtml(items) {
   return items.map((n) => {
@@ -342,10 +349,10 @@ function newsHtml(items) {
     const orig = n.mt && n.title_ja && n.title_ja !== n.title ? `<div class="orig">原文: ${esc(n.title)}</div>` : "";
     const mark = n.mt ? ' <span class="badge" title="機械翻訳です。正確な内容は原文(リンク先)で確認してください">機械翻訳</span>'
       : untranslated ? ' <span class="badge stale" title="翻訳できなかったため原文のまま表示しています">原文のまま</span>' : "";
-    return `<div class="item"><div class="t">${newsTime(n.time)}</div><a class="title" href="${esc(n.link)}" target="_blank" rel="noopener">${esc(ja)}</a>${orig}<div class="by"><span class="cc">${esc(cname(n.country))}</span> ${esc(n.source)} <span class="badge ${n.tier === "一次" ? "p1" : ""}">${esc(n.tier)}</span>${mark}</div></div>`;
+    return `<div class="item"><div class="t">${newsTime(n.time)}</div><a class="title" href="${esc(safeUrl(n.link))}" target="_blank" rel="noopener noreferrer">${esc(ja)}</a>${orig}<div class="by"><span class="cc">${esc(cname(n.country))}</span> ${esc(n.source)} <span class="badge ${n.tier === "一次" ? "p1" : ""}">${esc(n.tier)}</span>${mark}</div></div>`;
   }).join("") || '<div class="empty">該当するニュースがありません</div>';
 }
-function renderNews() { $("#news-list").innerHTML = newsHtml(newsItems(300)); }
+function renderNews() { $("#news-list").innerHTML = newsHtml(newsItems(300, true)); }
 
 function renderStatus() {
   const st = Object.entries(S.data.status || {}).sort((a, b) => (a[1].ok - b[1].ok) || a[0].localeCompare(b[0], "ja"));
@@ -398,7 +405,7 @@ function renderBonds() {
     (dc.some((c) => B[c].live) ? [`<tr class="hi"><td><b>当日(日中値)</b></td>${dc.map((c) => { const nw = B[c].live ? bondNow(B[c]) : null; return nw ? `<td class="n"><b>${fmt(nw.value, 3)}</b><br><small>${chg(nw.change, 3)}</small></td>` : '<td class="n muted">-</td>'; }).join("")}</tr>`] : []).concat(days.map((d) => `<tr><td>${d}</td>${dc.map((c) => { const x = per[c].m.get(d); return x && per[c].dates.includes(d) ? `<td class="n"><b>${fmt(x.v, 3)}</b><br><small>${chg(x.d, 3)}</small></td>` : '<td class="n muted">-</td>'; }).join("")}</tr>`)).join("")
   }</tbody></table><p class="src">数値=利回り(%)、下段=前日比(%ポイント)。休場日などで値がない日は「-」です。</p>` : '<div class="empty">日次データがありません</div>';
 
-  if (!ids.includes(S.sel.bonds) && ids.length) S.sel.bonds = ids[0];
+  if (!ids.includes(S.sel.bonds)) S.sel.bonds = ids.length ? ids[0] : null;
   const e = B[S.sel.bonds] || {}, s = e.series || [];
   const panel = (box, id, label, yrs) => {
     const vis = cutYears(s, yrs), sm = summarize(s);
@@ -450,16 +457,35 @@ function renderOverview() {
 }
 
 function bindRows(sel, key, rerender) {
-  $(sel).querySelectorAll("tr[data-k]").forEach((tr) => tr.addEventListener("click", () => { S.sel[key] = tr.dataset.k; rerender(); }));
+  $(sel).querySelectorAll("tr[data-k]").forEach((tr) => {
+    const go = () => { S.sel[key] = tr.dataset.k; rerender(); };
+    tr.tabIndex = 0; tr.setAttribute("aria-selected", tr.classList.contains("sel") ? "true" : "false");
+    tr.addEventListener("click", go);
+    tr.addEventListener("keydown", (ev) => { if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); go(); } });
+  });
 }
 
 /* ------------------------------------------------------------ 全体 */
 const RENDER = { overview: renderOverview, fx: renderFx, stocks: renderStocks, ind: renderInd, bonds: renderBonds, markets: renderMarkets, cb: renderMeetings, news: renderNews, status: renderStatus };
-function render() { if (!S.data) return; charts.clear(); RENDER[S.tab](); }
+function render() {
+  if (!S.data) return;
+  charts.clear();
+  S.renderFailed = false;
+  try { RENDER[S.tab](); $("#render-err")?.setAttribute("hidden", ""); }
+  catch (e) {
+    S.renderFailed = true; console.error(e);
+    const el = $("#render-err"); if (el) { el.hidden = false; el.textContent = "このタブの表示中にエラーが発生しました(" + e.message + ")。データの一部が欠けている可能性があります。次回の更新で直ることがあります。"; }
+  }
+}
+function normalize(js) {
+  for (const k of ["fx", "stocks", "indicators", "bonds", "curves", "cot", "markets", "status"]) if (!js[k] || typeof js[k] !== "object") js[k] = {};
+  for (const k of ["news", "calendar", "meetings"]) if (!Array.isArray(js[k])) js[k] = [];
+  return js;
+}
 
 function setTab(t) {
   S.tab = t;
-  document.querySelectorAll("#tabs button").forEach((b) => b.classList.toggle("on", b.dataset.tab === t));
+  document.querySelectorAll("#tabs button").forEach((b) => { b.classList.toggle("on", b.dataset.tab === t); b.setAttribute("aria-pressed", b.dataset.tab === t ? "true" : "false"); });
   document.querySelectorAll(".tab").forEach((s) => s.classList.toggle("on", s.id === "tab-" + t));
   history.replaceState(null, "", "#" + t);
   render(); scrollTo({ top: 0 });
@@ -467,28 +493,32 @@ function setTab(t) {
 
 function renderCountries() {
   const list = [["ALL", "すべて"], ...CODES.map((c) => [c, cname(c)])];
-  $("#countries").innerHTML = list.map(([c, n]) => `<button data-c="${c}" class="${S.country === c ? "on" : ""}">${n}</button>`).join("");
+  $("#countries").innerHTML = list.map(([c, n]) => `<button data-c="${c}" aria-pressed="${S.country === c}" class="${S.country === c ? "on" : ""}">${n}</button>`).join("");
   $("#countries").querySelectorAll("button").forEach((b) => b.addEventListener("click", () => { S.country = b.dataset.c; renderCountries(); render(); }));
 }
 
 async function load(force = false) {
+  let js;
   try {
     const r = await fetch(`${DATA_URL}?t=${Date.now()}`, { cache: "no-store" });
     if (!r.ok) throw new Error("HTTP " + r.status);
-    const js = await r.json();
-    const unchanged = !force && S.data && S.data.generated === js.generated;  // 中身が同じなら再描画しない(操作中の表示を乱さない)
-    S.data = js;
-    $("#notice").hidden = true;
-    const g = new Date(S.data.generated);
-    const ageMin = (Date.now() - g) / 60000;
-    $("#updated").innerHTML = `データ取得: <b>${g.toLocaleString("ja-JP", { timeZone: "Asia/Tokyo", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" })}</b>`;
-    if (ageMin > 120) { $("#notice").hidden = false; $("#notice").textContent = `データが ${Math.round(ageMin / 60)} 時間更新されていません。GitHub の Actions(自動取得)が停止している可能性があります。`; }
-    if (!unchanged) { renderCountries(); render(); }
-    checkAlerts();
+    js = normalize(await r.json());
   } catch (e) {
     $("#notice").hidden = false;
     $("#notice").textContent = "データを読み込めませんでした(" + e.message + ")。初回はデータの準備に数分かかります。しばらくして再読み込みしてください。";
+    S.nextAt = Date.now() + REFRESH_MS;
+    return;
   }
+  const unchanged = !force && S.data && S.data.generated === js.generated && !S.renderFailed;
+  S.data = js;
+  $("#notice").hidden = true;
+  const g = new Date(S.data.generated);
+  const ageMin = (Date.now() - g) / 60000;
+  $("#updated").innerHTML = `データ取得: <b>${isNaN(g) ? "-" : g.toLocaleString("ja-JP", { timeZone: "Asia/Tokyo", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" })}</b>`;
+  if (ageMin > 120) { $("#notice").hidden = false; $("#notice").textContent = `データが ${Math.round(ageMin / 60)} 時間更新されていません。GitHub の Actions(自動取得)が停止している可能性があります。`; }
+  const ae = document.activeElement, typing = ae && /^(INPUT|SELECT|TEXTAREA)$/.test(ae.tagName) && ae.id !== "imp-only" && ae.closest(".tab");
+  if (!unchanged && !typing) { renderCountries(); render(); } else if (!unchanged) S.renderFailed = true;   // 入力中は再描画を見送り、次回に回す
+  try { checkAlerts(); } catch (e) { console.error(e); }
   S.nextAt = Date.now() + REFRESH_MS;
 }
 
@@ -522,8 +552,8 @@ document.addEventListener("DOMContentLoaded", () => {
   $("#news-kind").addEventListener("change", renderNews);
   // 非表示(別タブ・最小化)の間は更新せず、戻った時に期限切れなら更新
   document.addEventListener("visibilitychange", () => { if (!document.hidden && Date.now() >= S.nextAt) load(); });
-  const h = location.hash.slice(1); if (RENDER[h]) S.tab = h;
-  addEventListener("hashchange", () => { const t = location.hash.slice(1); if (RENDER[t] && t !== S.tab) setTab(t); });
+  const h = location.hash.slice(1); if (Object.hasOwn(RENDER, h)) S.tab = h;
+  addEventListener("hashchange", () => { const t = location.hash.slice(1); if (Object.hasOwn(RENDER, t) && t !== S.tab) setTab(t); });
   setTab(S.tab);
   load();
   setInterval(tick, 1000);

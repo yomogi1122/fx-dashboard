@@ -10,6 +10,7 @@ import json
 import os
 import sys
 import time
+import urllib.error
 import urllib.request
 from datetime import datetime, timedelta, timezone
 
@@ -34,9 +35,21 @@ def load_seed(seed: str):
         return None
     try:
         if seed.startswith("http"):
-            req = urllib.request.Request(seed, headers={"User-Agent": "FXDash"})
-            with urllib.request.urlopen(req, timeout=30) as r:
-                return json.loads(r.read().decode("utf-8"))
+            last = None
+            for i in range(3):   # CDNキャッシュ回避+再試行。404(初回)だけは「シードなし」として続行
+                try:
+                    req = urllib.request.Request(f"{seed}?t={int(time.time())}", headers={"User-Agent": "FXDash"})
+                    with urllib.request.urlopen(req, timeout=30) as r:
+                        return json.loads(r.read().decode("utf-8"))
+                except urllib.error.HTTPError as e:
+                    if e.code == 404:
+                        print("seed not found (first run?)", file=sys.stderr)
+                        return None
+                    last = e
+                except Exception as e:  # noqa: BLE001
+                    last = e
+                time.sleep(2 * (i + 1))
+            raise last
         with open(seed, encoding="utf-8") as fh:
             return json.load(fh)
     except Exception as e:  # noqa: BLE001
@@ -128,8 +141,11 @@ def main():
     eng.refresh(progress=lambda x, n: print(f"{x}/{n}", end="\r", file=sys.stderr))
     print(f"\nfetched in {time.time() - t0:.0f}s", file=sys.stderr)
     out = build(eng)
+    n = sum(1 for v in out["indicators"].values() if v.get("series")) + sum(1 for v in out["fx"].values() if v.get("series"))
+    if n < 20:   # ほぼ空のデータで公開済みデータを上書きしない(失敗扱いにして前回のサイトを維持)
+        sys.exit(f"too little data ({n} series): not publishing")
     with open(a.out, "w", encoding="utf-8") as fh:
-        json.dump(out, fh, ensure_ascii=False, separators=(",", ":"))
+        json.dump(out, fh, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
     os.remove(tmp)
     ok = sum(1 for s in out["status"].values() if s["ok"])
     print(f"status: {ok}/{len(out['status'])} OK, size {os.path.getsize(a.out) / 1e6:.2f} MB")
@@ -150,8 +166,6 @@ def main():
         ser = v.get("series") or []
         print(f"  {k:11s} {ser[-1][0] if ser else '----------'} live={v.get('live')}")
     print(f"  news {len(out['news'])}件")
-    if not (out["fx"] or out["indicators"]):
-        sys.exit("no data at all")
 
 
 if __name__ == "__main__":

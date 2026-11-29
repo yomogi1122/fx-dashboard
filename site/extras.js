@@ -3,8 +3,8 @@
 "use strict";
 
 const store = {
-  get(k, d) { try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : d; } catch { return d; } },
-  set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* 保存できない環境では無視 */ } },
+  get(k, d) { try { const v = localStorage.getItem("fxdash:" + k) ?? localStorage.getItem(k); const j = v ? JSON.parse(v) : d; return Array.isArray(d) && !Array.isArray(j) ? d : j; } catch { return d; } },
+  set(k, v) { try { localStorage.setItem("fxdash:" + k, JSON.stringify(v)); } catch { /* 保存できない環境では無視 */ } },
 };
 
 /* ------------------------------------------------------------ 市場時間(日本時間) */
@@ -103,9 +103,9 @@ function alertsCardHtml() {
   const al = alertsGet(), pairs = S.data.fx_pairs;
   const perm = typeof Notification === "undefined" ? "このブラウザは通知に対応していません" : Notification.permission === "granted" ? "通知: 許可済み" : Notification.permission === "denied" ? "通知: ブロック中(ブラウザの設定で許可してください)" : "通知: 未許可(追加時に許可を求めます)";
   return `<div class="card" id="alert-card"><h2>レート通知 <small>このページを開いている間、約5分ごとの更新で判定します</small></h2>
-    <div class="toolbar"><select id="al-p">${pairs.map((p) => `<option value="${p}">${esc(pairName(p))}</option>`).join("")}</select>
-      <input id="al-v" type="number" step="any" placeholder="水準(例 150.00)">
-      <select id="al-d"><option value="above">以上になったら</option><option value="below">以下になったら</option></select>
+    <div class="toolbar"><select id="al-p" aria-label="通貨ペア">${pairs.map((p) => `<option value="${p}">${esc(pairName(p))}</option>`).join("")}</select>
+      <input id="al-v" aria-label="通知する水準" type="number" step="any" placeholder="水準(例 150.00)">
+      <select id="al-d" aria-label="条件"><option value="above">以上になったら</option><option value="below">以下になったら</option></select>
       <button type="button" id="al-add">追加</button><span class="muted">${perm}</span></div>
     ${al.length ? `<ul class="al-list">${al.map((a, i) => `<li>${esc(pairName(a.p))} が ${fmt(a.v, fxDec(a.p))} ${a.d === "above" ? "以上" : "以下"} <button type="button" data-del="${i}">削除</button></li>`).join("")}</ul>` : '<p class="muted">設定中の通知はありません。メールやLINEへの通知には、別途サーバー側の仕組みと連携情報が必要です。</p>'}</div>`;
 }
@@ -121,12 +121,12 @@ function bindAlerts() {
 }
 function notify(title, body) {
   try { if (typeof Notification !== "undefined" && Notification.permission === "granted") new Notification(title, { body }); } catch { /* 無視 */ }
-  const t = document.getElementById("toast"); if (t) { t.textContent = `${title} ${body}`; t.hidden = false; setTimeout(() => { t.hidden = true; }, 12000); }
+  const t = document.getElementById("toast"); if (t) { t.textContent = `${title} ${body}`; t.hidden = false; clearTimeout(notify._t); notify._t = setTimeout(() => { t.hidden = true; }, 12000); }
 }
 // データ更新のたびに呼ぶ: レート通知の判定(達成したら1回通知して削除)
 function checkAlerts() {
   if (!S.data) return;
-  const rows = Object.fromEntries(fxRows().map((r) => [r.p, r])), keep = [];
+  const rows = Object.fromEntries(fxRows(true).map((r) => [r.p, r])), keep = [];
   for (const a of alertsGet()) {
     const v = rows[a.p] && rows[a.p].last;
     const hit = v != null && (a.d === "above" ? v >= a.v : v <= a.v);
@@ -172,7 +172,7 @@ const DIFFS = [
   { c: "DE", pair: "EUR/JPY", n: "独日" }, { c: "AU", pair: "AUD/JPY", n: "豪日" },
 ];
 function diffSeries(cc) {
-  const a = (S.data.bonds[cc] || {}).series || [], j = (S.data.bonds.JP || {}).series || [];
+  const a = ((S.data.bonds || {})[cc] || {}).series || [], j = ((S.data.bonds || {}).JP || {}).series || [];
   if (!isDailySeries(a) || !isDailySeries(j)) return [];
   const m = new Map(j.map((p) => [p[0], p[1]])), out = []; let lastJ = null;
   const cut = cutYears(a, 1);
@@ -180,7 +180,7 @@ function diffSeries(cc) {
   return out;
 }
 function diffNow(cc) {
-  const a = S.data.bonds[cc], j = S.data.bonds.JP; if (!a || !j) return null;
+  const a = (S.data.bonds || {})[cc], j = (S.data.bonds || {}).JP; if (!a || !j) return null;
   const x = bondNow(a), y = bondNow(j); return x && y ? x.value - y.value : null;
 }
 
@@ -234,6 +234,7 @@ function renderDiffs() {
 
 /* ------------------------------------------------------------ イールドカーブ */
 function drawCurve(el, cur) {
+  if (!cur || !cur.latest || !Array.isArray(cur.tenors)) { el.innerHTML = '<div class="empty">データがありません</div>'; return; }
   const ten = cur.tenors.filter((t) => cur.latest[t] != null), lines = [["latest", cur.date + "(最新)", "var(--accent)", 2.4], ["w1", (cur.w1_date || "") + "(1週間前)", "#8a8f98", 1.5], ["m1", (cur.m1_date || "") + "(1か月前)", "var(--star)", 1.5], ["y1", (cur.y1_date || "") + "(1年前)", "#a05cc7", 1.5]].filter(([k]) => cur[k]);
   const vals = lines.flatMap(([k]) => ten.map((t) => cur[k][t]).filter((v) => v != null)), W = el.clientWidth || 600, H = el.clientHeight || 300, L = 46, R = 14, T = 22, B = 28;
   let lo = Math.min(...vals), hi = Math.max(...vals); const pad = (hi - lo) * 0.1 || 0.5; lo -= pad; hi += pad;
@@ -286,7 +287,7 @@ function renderMeetings() {
 
 /* ------------------------------------------------------------ 市場環境(リスク指標・通貨強弱・COT) */
 function strengthHtml() {
-  const rows = fxRows().filter((r) => r.pct != null), sum = {}, cnt = {};
+  const rows = fxRows(true).filter((r) => r.pct != null), sum = {}, cnt = {};
   for (const r of rows) { const [b, q] = r.p.split("/"); sum[b] = (sum[b] || 0) + r.pct; cnt[b] = (cnt[b] || 0) + 1; sum[q] = (sum[q] || 0) - r.pct; cnt[q] = (cnt[q] || 0) + 1; }
   const list = Object.keys(sum).map((c) => [c, sum[c] / cnt[c]]).sort((a, b) => b[1] - a[1]);
   if (!list.length) return '<div class="empty">為替データがありません</div>';
@@ -302,10 +303,10 @@ function marketTiles() {
     <p class="src">VIX=市場の不安度(高いほどリスク回避)。ドル指数=主要通貨に対するドルの総合的な強さ。値は Yahoo Finance の日中値(約5分ごと更新・先物は取引所の時間に準じる)で、グラフは過去約1年です。</p>`;
 }
 function cotHtml() {
-  const C = S.data.cot || {}, ks = Object.keys(C);
+  const C = S.data.cot || {}, ks = Object.keys(C).filter((k) => C[k] && (C[k].rows || []).length);
   if (!ks.length) return '<div class="empty">取得できていません(データ取得状況タブを参照)</div>';
   return `<div class="tbl"><table><thead><tr><th>通貨(対ドル先物)</th><th>基準日</th><th class="n">買い</th><th class="n">売り</th><th class="n">ネット</th><th class="n">前週比</th><th>過去1年のネット</th></tr></thead><tbody>${ks.map((k) => {
-    const r = C[k].rows, l = r[r.length - 1], p = r[r.length - 2], net = l[1] - l[2], pn = p ? p[1] - p[2] : null;
+    const r = C[k].rows || []; if (r.length < 1) return ""; const l = r[r.length - 1], p = r[r.length - 2], net = l[1] - l[2], pn = p ? p[1] - p[2] : null;
     const ser = r.map((x) => [x[0], x[1] - x[2]]);
     return `<tr><td><b>${esc(C[k].name)}</b></td><td>${l[0]}</td><td class="n">${fmt(l[1], 0)}</td><td class="n">${fmt(l[2], 0)}</td><td class="n"><b class="${dir(net)}">${fmt(net, 0, true)}</b></td><td class="n">${chg(pn != null ? net - pn : null, 0)}</td><td style="width:140px"><div style="height:26px">${sparklineRaw(ser)}</div></td></tr>`; }).join("")}</tbody></table></div>
     <p class="src">米CFTC(商品先物取引委員会)が毎週金曜に公表する、シカゴ先物市場の「非商業(投機筋)」のポジションです(基準日は火曜)。ネットがプラス=買い越し。円のネットが売り越しなら円安方向のポジションが積み上がっている目安です。取得元: 一次(米CFTC)。</p>`;

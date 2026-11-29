@@ -86,7 +86,7 @@ def parse_period(s: str) -> str | None:
 def _num(x):
     try:
         v = float(x)
-        if v != v:  # NaN
+        if v != v or v in (float("inf"), float("-inf")):  # NaN / inf は JSON を壊すので捨てる
             return None
         return v
     except (TypeError, ValueError):
@@ -448,8 +448,9 @@ def parse_yahoo(js: dict):
     ts = res.get("timestamp") or []
     closes = res["indicators"]["quote"][0].get("close") or []
     out = []
+    off = (res.get("meta") or {}).get("gmtoffset") or 0   # 取引所の現地日付(夏時間でも日付がずれない)
     for t, c in zip(ts, closes):
-        out.append((datetime.fromtimestamp(t, timezone.utc).strftime("%Y-%m-%d"), _num(c)))
+        out.append((datetime.fromtimestamp(t + off, timezone.utc).strftime("%Y-%m-%d"), _num(c)))
     series = _clean(out)
     if not series:
         raise ValueError("Yahoo: no data")
@@ -547,6 +548,8 @@ def parse_feed(xml: bytes, limit: int = 25):
                 break
         dt = _parse_dt(pub)
         if title:
+            if not re.match(r"https?://", link or ""):
+                link = ""   # javascript: 等のスキームを持ち込まない
             items.append({"title": re.sub(r"\s+", " ", title), "link": link,
                           "time": dt.isoformat() if dt else ""})
     items.sort(key=lambda x: x["time"], reverse=True)

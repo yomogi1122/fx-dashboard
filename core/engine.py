@@ -39,6 +39,9 @@ def data_dir() -> str:
     return d
 
 
+RETRY_SLEEP = 1.0   # テストでは 0 にして待ち時間をなくす
+
+
 class Engine:
     def __init__(self, path: str | None = None, fetchers=None, translator=None):
         self.path = path or os.path.join(data_dir(), "cache.json")
@@ -62,7 +65,7 @@ class Engine:
         tmp = self.path + ".tmp"
         with self.lock:
             with open(tmp, "w", encoding="utf-8") as fh:
-                json.dump(self.data, fh, ensure_ascii=False)
+                json.dump(self.data, fh, ensure_ascii=False, allow_nan=False)
         os.replace(tmp, self.path)
 
     def _status(self, name, ok, msg=""):
@@ -78,7 +81,8 @@ class Engine:
                 return fn()
             except Exception as e:  # noqa: BLE001
                 last = e
-                time.sleep(1.0 * (i + 1))
+                if i < tries - 1:
+                    time.sleep(RETRY_SLEEP * (i + 1))
         raise last
 
     def job_fx(self, force=False):
@@ -182,8 +186,8 @@ class Engine:
                     merged.update(dict(self._fetch_source(part)))
                 except Exception as e:  # noqa: BLE001
                     errs.append(f"{part['type']}:{e!r}")
-            if not merged:
-                raise ValueError(" | ".join(errs))
+            if errs or not merged:   # 一部だけ成功した短い系列で前回キャッシュを上書きしない
+                raise ValueError(" | ".join(errs) or "empty")
             return sorted(merged.items())
         if t == "dbnomics_multi":
             return self.f.fetch_dbnomics_multi(s["ids"], s.get("offset", 0.0))

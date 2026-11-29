@@ -229,6 +229,9 @@ def attach_actuals(items, inds, now, pending_hours: int = 6):
         if f"{it['date']} {it['time']}" > now_s:
             continue
         title = it["name_en"].strip().lower()
+        if re.search(r"\b(revised|final|prelim(inary)?|second|third)\b", title):
+            it.pop("actual", None)   # 改定値は系列に反映済みの旧推計を誤って出さないよう対象外
+            continue
         for cc, rx, iid, per, kind in ACTUAL_MAP:
             if it["country"] != cc or not re.fullmatch(rx, title):
                 continue

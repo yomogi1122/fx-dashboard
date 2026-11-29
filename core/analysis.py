@@ -15,20 +15,29 @@ def transform(series, kind, freq):
     if kind == "ffill_m":
         return ffill_monthly(series)
     out = []
+    months = 3 if freq == "Q" else 1
+
+    def back(d, k):   # d(YYYY-MM-DD) の k か月前の同日
+        y, m = int(d[:4]), int(d[5:7])
+        t = y * 12 + (m - 1) - k
+        return f"{t // 12:04d}-{t % 12 + 1:02d}-{d[8:10]}"
+
+    idx = dict(series)   # 欠測期があっても日付で基準値を引く(添字ずらしによる誤値を防ぐ)
     if kind == "yoy":
-        n = _step(freq)
-        for i in range(n, len(series)):
-            p = series[i - n][1]
+        for d, v in series:
+            p = idx.get(back(d, 12))
             if p:
-                out.append((series[i][0], (series[i][1] / p - 1) * 100))
+                out.append((d, (v / p - 1) * 100))
     elif kind in ("mom", "qoq"):
-        for i in range(1, len(series)):
-            p = series[i - 1][1]
+        for d, v in series:
+            p = idx.get(back(d, months))
             if p:
-                out.append((series[i][0], (series[i][1] / p - 1) * 100))
+                out.append((d, (v / p - 1) * 100))
     elif kind == "diff":
-        for i in range(1, len(series)):
-            out.append((series[i][0], series[i][1] - series[i - 1][1]))
+        for d, v in series:
+            p = idx.get(back(d, months))
+            if p is not None:
+                out.append((d, v - p))
     return out
 
 

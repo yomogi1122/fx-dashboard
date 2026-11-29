@@ -7,12 +7,12 @@
   --grid: #edf0f4;
   --text: #191919;
   --text-2: #5f6670;
-  --accent: #257de0;
+  --accent: #1a63b8;
   --accent-soft: rgba(37, 125, 224, .12);
   --up: #d32f2f;
   --down: #1565c0;
   --flat: #5f6670;
-  --star: #c98a00;
+  --star: #8a5d00;
   --ok: #008a17;
   --ng: #d32f2f;
   --shadow: 0 1px 2px rgba(20, 30, 50, .06), 0 2px 8px rgba(20, 30, 50, .04);
@@ -21,7 +21,7 @@
   :root:where(:not([data-theme="light"])) {
     color-scheme: dark;
     --bg: #111317; --surface: #1a1d22; --surface-2: #20242a; --line: #2d323a; --grid: #262a31;
-    --text: #efefef; --text-2: #9ca3ad; --accent: #338ced; --accent-soft: rgba(51, 140, 237, .16);
+    --text: #efefef; --text-2: #9ca3ad; --accent: #2a74c8; --accent-soft: rgba(51, 140, 237, .16);
     --up: #ef6b6b; --down: #5aa2f2; --flat: #9ca3ad; --star: #e0a52a; --ok: #2fbf4a; --ng: #ef6b6b;
     --shadow: none;
   }
@@ -29,7 +29,7 @@
 :root[data-theme="dark"] {
   color-scheme: dark;
   --bg: #111317; --surface: #1a1d22; --surface-2: #20242a; --line: #2d323a; --grid: #262a31;
-  --text: #efefef; --text-2: #9ca3ad; --accent: #338ced; --accent-soft: rgba(51, 140, 237, .16);
+  --text: #efefef; --text-2: #9ca3ad; --accent: #2a74c8; --accent-soft: rgba(51, 140, 237, .16);
   --up: #ef6b6b; --down: #5aa2f2; --flat: #9ca3ad; --star: #e0a52a; --ok: #2fbf4a; --ng: #ef6b6b;
   --shadow: none;
 }
@@ -67,10 +67,10 @@ main { padding: 16px 20px 8px; max-width: 1600px; margin: 0 auto; }
 .card h2 { font-size: 15px; margin: 0 0 10px; }
 .split { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); gap: 16px; align-items: start; }
 .sticky { position: sticky; top: 150px; }
-@media (max-width: 1000px) { .split { grid-template-columns: 1fr; } .sticky { position: static; } }
+@media (max-width: 1000px) { .split { grid-template-columns: minmax(0, 1fr); } .sticky { position: static; } }
 .grid { display: grid; gap: 12px; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); }
 .grid2 { display: grid; gap: 16px; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
-@media (max-width: 1000px) { .grid2 { grid-template-columns: 1fr; } }
+@media (max-width: 1000px) { .grid2 { grid-template-columns: minmax(0, 1fr); } }
 .toolbar { display: flex; gap: 14px; align-items: center; flex-wrap: wrap; margin-bottom: 12px; }
 .toolbar input[type=search] { min-width: 280px; padding: 6px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); }
 .toolbar select { padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); }
@@ -150,7 +150,7 @@ footer { max-width: 1600px; margin: 0 auto; padding: 4px 20px 30px; font-size: 1
   .card { padding: 12px 10px; }
   .chart { height: 240px; }
   .toolbar input[type=search] { min-width: 0; width: 100%; }
-  .news .item { grid-template-columns: 1fr; }
+  .news .item { grid-template-columns: minmax(0, 1fr); }
   .news .by, .news .orig { grid-column: 1; }
 }
 
@@ -184,7 +184,15 @@ button.png { float: right; border: 1px solid var(--line); background: var(--surf
   .mk-row { grid-template-columns: 78px 1fr; } .mk-axis { margin-left: 86px; }
   .tabs { overflow-x: auto; white-space: nowrap; }
 }
+.split > *, .grid2 > *, .card { min-width: 0; }
+.news .item a, .news .item .orig { overflow-wrap: anywhere; }
+.tbl { overflow-x: auto; }
+tr[tabindex]:focus-visible, button:focus-visible, a:focus-visible, select:focus-visible, input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.sticky { max-height: calc(100vh - 24px); overflow-y: auto; }
+@media (max-width: 700px) { input, select, textarea { font-size: 16px; } }
 @media print {
+  :root, :root[data-theme] { --surface: #fff; --surface-2: #fff; --line: #ccc; --grid: #ddd; --text: #000; --text-2: #333; --up: #b00020; --down: #0d47a1; --flat: #333; --star: #6b4700; }
+  .tbl { overflow: visible; } .sticky { max-height: none; overflow: visible; }
   .top .chips, .tabs, #reload, #theme, #print, .toolbar, button.png, .star-btn, #countdown, .toast { display: none !important; }
   .top { position: static; box-shadow: none; }
   body { background: #fff; color: #000; }
