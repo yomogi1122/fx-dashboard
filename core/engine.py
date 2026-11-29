@@ -413,6 +413,29 @@ class Engine:
             self.data["calendar"] = {"source": ffcal.SOURCE, "fetched": time.time(), "items": rows}
         self._status(CAL_STATUS, True, f"High・Medium {len(rows)}件 / 日本語化できず {left}件 {info}".strip())
 
+    def _attach_actuals(self):
+        """カレンダーの発表済み項目に、公式統計から結果(実績値)を反映。発表直後で公式統計が未更新の指標は、その場で再取得する"""
+        cal = self.data.get("calendar")
+        if not cal or not cal.get("items"):
+            return
+        dec = {i["id"]: i for i in cat.INDICATORS}
+
+        def inds():
+            return {k: {"series": v.get("series"), "decimals": dec[k]["decimals"] if k in dec else 1, "src": v.get("src", "")}
+                    for k, v in self.data["ind"].items()}
+        try:
+            now = datetime.now(JST)
+            pending = ffcal.attach_actuals(cal["items"], inds(), now)
+            for iid in sorted(pending):
+                if iid in dec:
+                    self.job_indicator(dec[iid], force=True)
+            if pending:
+                ffcal.attach_actuals(cal["items"], inds(), now)
+            n = sum(1 for i in cal["items"] if i.get("actual"))
+            self._status("経済指標の結果(公式統計から反映)", True, f"{n}件反映 / 発表直後で未公表 {len(pending)}指標")
+        except Exception as e:  # noqa: BLE001
+            self._status("経済指標の結果(公式統計から反映)", False, repr(e))
+
     def _attach_japanese(self, items):
         """見出しに日本語訳(title_ja)を付ける。日本語の見出しはそのまま、翻訳済みは前回分を再利用し、
         新着のみ翻訳する。mt=True は機械翻訳(原文は title に残す)。"""
@@ -461,5 +484,6 @@ class Engine:
                 done += 1
                 if progress:
                     progress(done, len(jobs))
+        self._attach_actuals()
         self.data["updated"] = datetime.now(JST).strftime("%Y-%m-%d %H:%M")
         self.save()

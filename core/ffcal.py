@@ -179,3 +179,67 @@ def fetch(http_get):
     raw = http_get(URL, headers={"Accept": "application/json"})
     items = parse(raw)
     return items
+
+
+# ---- 発表後の結果(実績値): 無料の Forex Factory フィードには実績が含まれないため、
+#   各国の公式統計(取得済みの経済指標データ)から、同じ指標・同じ対象期間の値が公表されていれば反映する。
+#   定義が一致する指標だけを対象にする(前月比と前年比の取り違えなどを避けるため)。
+#   (国コード, 英語名の正規表現(小文字), 指標ID, 周期 M=月次/Q=四半期, 表示形式 pct=%/k=千人)
+ACTUAL_MAP = [
+    ("US", r"non-farm employment change", "US_NFP", "M", "k"),
+    ("US", r"unemployment rate", "US_UNEMP", "M", "pct"),
+    ("US", r"cpi y/y", "US_CPI", "M", "pct"),
+    ("US", r"core cpi y/y", "US_CORECPI", "M", "pct"),
+    ("US", r"(?:advance |prelim |preliminary |second |final |revised )?gdp q/q", "US_GDP", "Q", "pct"),
+    ("JP", r"unemployment rate", "JP_UNEMP", "M", "pct"),
+    ("JP", r"national core cpi y/y", "JP_CORECPI", "M", "pct"),
+    ("JP", r"(?:prelim |preliminary |revised |final )?gdp q/q", "JP_GDP", "Q", "pct"),
+    ("GB", r"cpi y/y", "GB_CPI", "M", "pct"),
+    ("GB", r"(?:prelim |preliminary |revised |final )?gdp q/q", "GB_GDP", "Q", "pct"),
+    ("AU", r"unemployment rate", "AU_UNEMP", "M", "pct"),
+    ("AU", r"gdp q/q", "AU_GDP", "Q", "pct"),
+    ("CN", r"cpi y/y", "CN_CPI", "M", "pct"),
+    ("CN", r"gdp q/y", "CN_GDP", "Q", "pct"),
+    ("CN", r"industrial production y/y", "CN_INDPRO", "M", "pct"),
+]
+
+
+def ref_date(event_date: str, per: str) -> str:
+    """発表日から見た「対象期間」の先頭日。月次=前月、四半期=前四半期"""
+    y, m = int(event_date[:4]), int(event_date[5:7])
+    if per == "M":
+        m -= 1
+    else:
+        m = ((m - 1) // 3) * 3 + 1 - 3
+    if m <= 0:
+        y, m = y - 1, m + 12
+    return f"{y}-{m:02d}-01"
+
+
+def _fmt_actual(v: float, kind: str, dec: int) -> str:
+    return f"{v:,.0f}K" if kind == "k" else f"{v:.{dec}f}%"
+
+
+def attach_actuals(items, inds, now, pending_hours: int = 6):
+    """発表済みの項目に結果(actual)を付ける。inds={指標ID: {"series":[(日付,値)], "decimals":桁, "src":出所}}。
+    戻り値: 発表から pending_hours 時間以内なのに公式統計がまだ更新されていない指標IDの集合(再取得の対象)"""
+    pending = set()
+    now_s = now.strftime("%Y-%m-%d %H:%M")
+    for it in items:
+        if f"{it['date']} {it['time']}" > now_s:
+            continue
+        title = it["name_en"].strip().lower()
+        for cc, rx, iid, per, kind in ACTUAL_MAP:
+            if it["country"] != cc or not re.fullmatch(rx, title):
+                continue
+            ind = inds.get(iid) or {}
+            val = dict(ind.get("series") or []).get(ref_date(it["date"], per))
+            if val is not None:
+                it["actual"] = _fmt_actual(val, kind, ind.get("decimals", 1))
+                it["actual_src"] = ind.get("src", "")
+            else:
+                it.pop("actual", None)
+                if (datetime.strptime(now_s, "%Y-%m-%d %H:%M") - datetime.strptime(f"{it['date']} {it['time']}", "%Y-%m-%d %H:%M")).total_seconds() <= pending_hours * 3600:
+                    pending.add(iid)
+            break
+    return pending

@@ -261,14 +261,21 @@ function renderStocks() {
 const jstToday = () => new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Tokyo" }).format(new Date());  // YYYY-MM-DD
 const WD = ["日", "月", "火", "水", "木", "金", "土"];
 const dayLabel = (iso) => { const [y, m, d] = iso.split("-").map(Number); return `${m}月${d}日(${WD[new Date(Date.UTC(y, m - 1, d)).getUTCDay()]})`; };
+// 結果(公式統計から反映)。予想との比較を ▲(上振れ)/▼(下振れ) で示す。対応外の指標・未公表は「-」
+function actualHtml(i) {
+  if (!i.actual) return '<span class="muted" title="未発表、または公式統計から自動で反映できない指標です">-</span>';
+  const num = (x) => parseFloat(String(x).replace(/[^0-9.\-]/g, "")), a = num(i.actual), f = num(i.forecast);
+  const mark = isFinite(a) && isFinite(f) && a !== f ? (a > f ? ' <span class="up" title="予想より上">▲</span>' : ' <span class="down" title="予想より下">▼</span>') : "";
+  return `<b title="${esc(i.actual_src || "")}">${esc(i.actual)}</b>${mark}`;
+}
 function calRows(items) {
   return items.map((i) => {
     const mt = i.mt ? ` <span class="badge" title="機械翻訳です。原文: ${esc(i.name_en)}">機械翻訳</span>` : i.untranslated ? ' <span class="badge stale" title="日本語にできなかったため原文のまま表示しています">原文のまま</span>' : "";
-    return `<tr class="${i.impact === "High" ? "hi" : ""}"><td>${esc(i.time)}</td><td>${esc(i.country_name || "")}</td><td>${esc(i.name)}${mt}</td><td class="stars" title="重要度: ${esc(i.impact_ja)}">${"★".repeat(i.stars)} <small>${esc(i.impact_ja)}</small></td><td class="n">${esc(i.prev || "-")}</td><td class="n">${esc(i.forecast || "-")}</td></tr>`;
+    return `<tr class="${i.impact === "High" ? "hi" : ""}"><td>${esc(i.time)}</td><td>${esc(i.country_name || "")}</td><td>${esc(i.name)}${mt}</td><td class="stars" title="重要度: ${esc(i.impact_ja)}">${"★".repeat(i.stars)} <small>${esc(i.impact_ja)}</small></td><td class="n">${esc(i.prev || "-")}</td><td class="n">${esc(i.forecast || "-")}</td><td class="n">${actualHtml(i)}</td></tr>`;
   }).join("");
 }
 function calTable(items) {
-  return `<div class="tbl"><table><thead><tr><th>時刻</th><th>国・地域</th><th>指標</th><th>重要度</th><th class="n">前回</th><th class="n">予想</th></tr></thead><tbody>${calRows(items)}</tbody></table></div>`;
+  return `<div class="tbl"><table><thead><tr><th>時刻</th><th>国・地域</th><th>指標</th><th>重要度</th><th class="n">前回</th><th class="n">予想</th><th class="n">結果</th></tr></thead><tbody>${calRows(items)}</tbody></table></div>`;
 }
 function calendarHtml() {
   const cal = S.data.calendar, today = jstToday();
@@ -287,7 +294,7 @@ function calendarHtml() {
   }
   const ageH = (Date.now() / 1000 - cal.fetched) / 3600;
   const stale = ageH > 3 ? ` <span class="badge stale" title="取得が止まっている可能性があります(データ取得状況タブを確認)">${Math.round(ageH)}時間前のデータ</span>` : "";
-  return h + `<p class="muted cal-note">データ提供: Forex Factory(無料の週間カレンダー)。重要度は同サイトの「高(★★★)」「中(★★)」です。発表後の結果(実績値)はこのデータに含まれません。${stale}${st && !st.ok ? ' <span class="badge stale">最新の取得に失敗(前回分を表示)</span>' : ""}</p></div>`;
+  return h + `<p class="muted cal-note">データ提供: Forex Factory(無料の週間カレンダー)。重要度は同サイトの「高(★★★)」「中(★★)」です。「結果」は無料の週間カレンダーに含まれないため、各国の公式統計(米労働統計局・日本の統計局・英国統計局・豪準備銀行・OECDなど)で同じ指標・同じ対象期間の値が公表されたものだけを自動で反映します(主要な雇用・物価・GDPが対象。公表から最大数時間遅れることがあります)。${stale}${st && !st.ok ? ' <span class="badge stale">最新の取得に失敗(前回分を表示)</span>' : ""}</p></div>`;
 }
 
 function renderInd() {

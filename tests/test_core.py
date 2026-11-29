@@ -200,6 +200,26 @@ def test_curves_cot_markets():
     assert s.parse_mof_curve(row, 2000)[0][1]["10Y"] == 10.0 and s.parse_mof_curve(row, 2000)[0][1]["30Y"] == 14.0
     assert s.parse_cot([{"report_date_as_yyyy_mm_dd": "2026-11-24T00:00:00.000", "noncomm_positions_long_all": "100", "noncomm_positions_short_all": "40", "open_interest_all": "900"}]) == [["2026-11-24", 100.0, 40.0, 900.0]]
 
+def test_actuals_from_official_stats():
+    from core import ffcal
+    from datetime import datetime
+    assert ffcal.ref_date("2026-12-05", "M") == "2026-11-01" and ffcal.ref_date("2027-01-08", "M") == "2026-12-01"
+    assert ffcal.ref_date("2026-10-29", "Q") == "2026-07-01" and ffcal.ref_date("2027-01-29", "Q") == "2026-10-01"
+    mk_item = lambda cc, name, d, t="22:30": {"date": d, "time": t, "country": cc, "name_en": name, "forecast": "", "prev": ""}
+    items = [mk_item("US", "Non-Farm Employment Change", "2026-12-04"), mk_item("US", "Unemployment Rate", "2026-12-04"),
+             mk_item("US", "CPI y/y", "2026-12-04"), mk_item("US", "Non-Farm Employment Change", "2026-12-18"),
+             mk_item("US", "CPI m/m", "2026-12-04"), mk_item("JP", "Unemployment Rate", "2026-12-04")]
+    inds = {"US_NFP": {"series": [("2026-10-01", 150.0), ("2026-11-01", 227.0)], "decimals": 0, "src": "一次(米労働統計局)"},
+            "US_UNEMP": {"series": [("2026-10-01", 4.1)], "decimals": 1, "src": "x"},          # 11月分がまだ無い
+            "US_CPI": {"series": [("2026-11-01", 2.94)], "decimals": 1, "src": "x"}}
+    pend = ffcal.attach_actuals(items, inds, datetime(2026, 12, 4, 23, 0))
+    assert items[0]["actual"] == "227K" and items[0]["actual_src"].startswith("一次")
+    assert "actual" not in items[1] and pend == {"US_UNEMP", "JP_UNEMP"}     # 対象期間の値が無ければ前月分を結果にしない
+    assert items[2]["actual"] == "2.9%"
+    assert "actual" not in items[3]                                           # 未発表
+    assert "actual" not in items[4]                                           # 前月比は定義が違うので対象外
+    assert ffcal.attach_actuals(items, inds, datetime(2026, 12, 5, 23, 0)) == set()   # 6時間を過ぎたら再取得対象にしない
+
 def test_meetings_catalog():
     for m in cat.MEETINGS:
         assert m["country"] in cat.COUNTRIES or m["country"] == "EU"
