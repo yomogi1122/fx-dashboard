@@ -255,15 +255,17 @@ function calTable(items) {
 function calendarHtml() {
   const cal = S.data.calendar, today = jstToday();
   const st = (S.data.status || {})["経済指標カレンダー(Forex Factory)"];
-  let h = `<div class="card cal"><h3 class="country-h"><span class="cc">本日</span>${dayLabel(today)}の主な経済指標 <small class="muted">重要度「高」「中」のみ・時刻は日本時間</small></h3>`;
+  const all = S.country === "ALL", who = all ? "" : cname(S.country) + "の";
+  let h = `<div class="card cal"><h3 class="country-h"><span class="cc">本日</span>${dayLabel(today)}の${who}主な経済指標 <small class="muted">重要度「高」「中」のみ・時刻は日本時間</small></h3>`;
   if (!cal || !cal.items) {
     return h + `<div class="empty">経済指標カレンダーを取得できていません。${st && !st.ok ? esc(st.msg) : "初回はデータの準備に数分かかります。"}</div></div>`;
   }
-  const todays = cal.items.filter((i) => i.date === today), later = cal.items.filter((i) => i.date > today);
-  h += todays.length ? calTable(todays) : '<div class="empty">本日、重要度「高」「中」の指標はありません</div>';
+  const items = cal.items.filter((i) => all || inCountry(i.country));   // 国を選んだ時はその国(ユーロ圏の指標はフランス・ドイツにも表示)
+  const todays = items.filter((i) => i.date === today), later = items.filter((i) => i.date > today);
+  h += todays.length ? calTable(todays) : `<div class="empty">本日、${who}重要度「高」「中」の指標はありません</div>`;
   if (later.length) {
     const days = [...new Set(later.map((i) => i.date))];
-    h += `<details class="cal-more"><summary>今週のこれから(${later.length}件)</summary>${days.map((d) => `<h4>${dayLabel(d)}</h4>${calTable(later.filter((i) => i.date === d))}`).join("")}</details>`;
+    h += `<details class="cal-more"${all ? "" : " open"}><summary>今週のこれから(${later.length}件)</summary>${days.map((d) => `<h4>${dayLabel(d)}</h4>${calTable(later.filter((i) => i.date === d))}`).join("")}</details>`;
   }
   const ageH = (Date.now() / 1000 - cal.fetched) / 3600;
   const stale = ageH > 3 ? ` <span class="badge stale" title="取得が止まっている可能性があります(データ取得状況タブを確認)">${Math.round(ageH)}時間前のデータ</span>` : "";
@@ -277,7 +279,7 @@ function renderInd() {
     if (!inCountry(v.country) || (S.impOnly && !v.important)) continue;
     (byC[v.country] ||= []).push([k, v]);
   }
-  $("#ind-tables").innerHTML = (S.country === "ALL" ? calendarHtml() : "") + CODES.filter((c) => byC[c]).map((c) => `<div class="card"><h3 class="country-h"><span class="cc">${cname(c)}</span></h3><div class="tbl"><table><thead><tr><th>指標</th><th class="n">最新値</th><th class="n">前回</th><th class="n">変化</th><th>対象期間</th><th class="n">2年前</th><th>2年の推移</th><th>取得元</th></tr></thead><tbody>${
+  $("#ind-tables").innerHTML = calendarHtml() + CODES.filter((c) => byC[c]).map((c) => `<div class="card"><h3 class="country-h"><span class="cc">${cname(c)}</span></h3><div class="tbl"><table><thead><tr><th>指標</th><th class="n">最新値</th><th class="n">前回</th><th class="n">変化</th><th>対象期間</th><th class="n">2年前</th><th>2年の推移</th><th>取得元</th></tr></thead><tbody>${
     byC[c].map(([k, v]) => {
       const sm = summarize(v.series), dec = v.decimals;
       const nm = `${v.important ? '<span class="star" title="重要指標(10年表示あり)">★</span> ' : ""}${esc(v.name)}`;
