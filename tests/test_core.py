@@ -129,6 +129,20 @@ class Fake:
     def fetch_rba(self, t, i): return mk(140, v=3, inc=0.01)
     def fetch_mof_jgb(self, col=10, since_year=2014): return [("2020-01-06", 0.0), (time.strftime("%Y-%m-%d"), 1.0)]
     def fetch_bundesbank(self, k, since=None): raise RuntimeError("bb down")
+    def fetch_treasury_curve(self, months=14):
+        out = []
+        for i in range(400, -1, -1):
+            d = (date.today() - timedelta(days=i)).isoformat()
+            out.append((d, {"1M": 4.0, "3M": 4.1, "6M": 4.2, "1Y": 4.0, "2Y": 3.8 + i * 0.0005, "3Y": 3.8, "5Y": 3.9, "7Y": 4.0, "10Y": 4.1, "20Y": 4.5, "30Y": 4.6}))
+        return out
+    def fetch_mof_curve(self, since_year=2025):
+        out = []
+        for i in range(400, -1, -1):
+            d = (date.today() - timedelta(days=i)).isoformat()
+            out.append((d, {"1Y": 0.9, "2Y": 1.0, "3Y": 1.1, "4Y": 1.2, "5Y": 1.3, "6Y": 1.4, "7Y": 1.5, "8Y": 1.6, "9Y": 1.7, "10Y": 1.9, "15Y": 2.4, "20Y": 2.8, "25Y": 3.0, "30Y": 3.2, "40Y": 3.4}))
+        return out
+    def fetch_cot(self, code, limit=60):
+        return [[(date.today() - timedelta(days=7 * i)).isoformat(), 1000.0 + i, 800.0 + 3 * i, 5000.0] for i in range(52, -1, -1)]
     def fetch_feed(self, u): return [{"title": "T " + u, "link": u, "time": "2024-09-01T00:00:00+00:00"}]
     def fetch_bis_cbpol(self, cc): return mk(140, v=1, inc=0.01)
     def fetch_html_links(self, u, m): return [{"title": "PBoC", "link": "http://p", "time": ""}]
@@ -170,6 +184,27 @@ def test_bonds():
     # ドイツ連銀CSVの緩い解釈
     assert s.parse_bundesbank_csv("K;U;D;V\nX;P;2025-01-02;2,31\n") == [("2025-01-02", 2.31)]
     assert s.parse_mof_jgb("H17.1.4,0,0,0,0,0,0,0,0,0,1.3\n", 10, 2005)[0][0] == "2005-01-04"
+
+def test_curves_cot_markets():
+    e = Engine(path=os.path.join(tempfile.mkdtemp(), "c.json"), fetchers=Fake())
+    e.refresh(force=True)
+    us = e.data["curves"]["US"]
+    assert us["latest"]["10Y"] == 4.1 and us["w1"]["2Y"] > us["latest"]["2Y"] and us["y1_date"] < us["m1_date"] < us["w1_date"] < us["date"]
+    assert e.data["curves"]["JP"]["latest"]["30Y"] == 3.2
+    assert len(e.data["cot"]["JPY"]["rows"]) == 52 and e.data["status"]["COT:円"]["ok"]
+    assert e.data["markets"]["VIX"]["live"] == 150.0 and e.data["markets"]["VIX"]["prev"] == 149.0
+    # 解析関数
+    xml = b"""<feed xmlns="http://www.w3.org/2005/Atom" xmlns:m="http://schemas.microsoft.com/ado/2007/08/dataservices/metadata" xmlns:d="http://schemas.microsoft.com/ado/2007/08/dataservices"><entry><content><m:properties><d:NEW_DATE>2026-11-26T00:00:00</d:NEW_DATE><d:BC_2YEAR>3.5</d:BC_2YEAR><d:BC_10YEAR>4.12</d:BC_10YEAR><d:BC_30YEAR>4.7</d:BC_30YEAR></m:properties></content></entry></feed>"""
+    assert s.parse_treasury_curve(xml) == [("2026-11-26", {"2Y": 3.5, "10Y": 4.12, "30Y": 4.7})]
+    row = "H20.1.5," + ",".join(str(x) for x in range(1, 16)) + "\n"
+    assert s.parse_mof_curve(row, 2000)[0][1]["10Y"] == 10.0 and s.parse_mof_curve(row, 2000)[0][1]["30Y"] == 14.0
+    assert s.parse_cot([{"report_date_as_yyyy_mm_dd": "2026-11-24T00:00:00.000", "noncomm_positions_long_all": "100", "noncomm_positions_short_all": "40", "open_interest_all": "900"}]) == [["2026-11-24", 100.0, 40.0, 900.0]]
+
+def test_meetings_catalog():
+    for m in cat.MEETINGS:
+        assert m["country"] in cat.COUNTRIES or m["country"] == "EU"
+        assert m["dates"] == sorted(m["dates"]) and all(len(d) == 10 for d in m["dates"])
+        assert m["ind"] in {i["id"] for i in cat.INDICATORS}
 
 def test_bond_live():
     bars = [{"date": "2026-11-26", "c": 1.0}, {"date": "2026-11-27", "c": 2.0}, {"date": "2026-11-28", "c": 3.0}]

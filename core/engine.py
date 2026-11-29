@@ -7,7 +7,7 @@ import os
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 
 JST = timezone(timedelta(hours=9))
 
@@ -46,7 +46,7 @@ class Engine:
         # 本番(fetchers未指定)のみ実際に翻訳する。テストでは外部通信しない
         self.translate = translator or (tr.translate_titles if fetchers is None else (lambda titles: ({}, "翻訳なし")))
         self.lock = threading.Lock()
-        self.data = {"fx": {}, "stocks": {}, "ind": {}, "bonds": {}, "bond_live": {}, "news": [], "status": {}, "calendar": None,
+        self.data = {"fx": {}, "stocks": {}, "ind": {}, "bonds": {}, "bond_live": {}, "curves": {}, "cot": {}, "markets": {}, "news": [], "status": {}, "calendar": None,
                      "updated": None, "fx_hist_time": 0}
         self._load()
 
@@ -271,6 +271,65 @@ class Engine:
                 errs.append(f"{s['type']}:{e!r}")
         self._status(f"国債:{name}", False, " | ".join(errs))
 
+    def job_curves(self, force=False):
+        """米国・日本のイールドカーブ(全年限)。最新と、1週間前・1か月前・1年前を比較できるよう保存"""
+        for cc, name, fn, order in (("US", "米国", "fetch_treasury_curve", ["1M", "3M", "6M", "1Y", "2Y", "3Y", "5Y", "7Y", "10Y", "20Y", "30Y"]),
+                                    ("JP", "日本", "fetch_mof_curve", ["1Y", "2Y", "3Y", "4Y", "5Y", "6Y", "7Y", "8Y", "9Y", "10Y", "15Y", "20Y", "25Y", "30Y", "40Y"])):
+            cur = self.data["curves"].get(cc)
+            if cur and not force and time.time() - cur.get("fetched", 0) < 3600 and cur.get("latest"):
+                continue
+            try:
+                rows = self._retry(lambda fn=fn: getattr(self.f, fn)())
+                d_last, latest = rows[-1]
+                last = date.fromisoformat(d_last)
+
+                def at(days):
+                    tgt = (last - timedelta(days=days)).isoformat()
+                    best = None
+                    for d, r in rows:
+                        if d <= tgt:
+                            best = (d, r)
+                    return best
+                ent = {"tenors": order, "date": d_last, "latest": latest, "fetched": time.time(), "name": name}
+                for key, days in (("w1", 7), ("m1", 30), ("y1", 365)):
+                    b = at(days)
+                    if b:
+                        ent[key], ent[key + "_date"] = b[1], b[0]
+                with self.lock:
+                    self.data["curves"][cc] = ent
+                self._status(f"イールドカーブ:{name}", True, f"最新 {d_last}")
+            except Exception as e:  # noqa: BLE001
+                self._status(f"イールドカーブ:{name}", False, repr(e))
+
+    def job_cot(self, force=False):
+        """CFTC 週次のポジション(投機筋)。週1回の公表なので6時間キャッシュ"""
+        for key, name, code in cat.COT_MARKETS:
+            cur = self.data["cot"].get(key)
+            if cur and not force and time.time() - cur.get("fetched", 0) < 6 * 3600 and cur.get("rows"):
+                continue
+            try:
+                rows = self._retry(lambda code=code: self.f.fetch_cot(code))
+                with self.lock:
+                    self.data["cot"][key] = {"name": name, "rows": rows[-52:], "fetched": time.time(), "src": "一次(米CFTC)"}
+                self._status(f"COT:{name}", True, f"最新 {rows[-1][0]}")
+            except Exception as e:  # noqa: BLE001
+                self._status(f"COT:{name}", False, repr(e))
+
+    def job_market(self, item):
+        """VIX・ドル指数・原油・金・株価先物(Yahoo・二次)。直近約1年の終値と当日値"""
+        mid, name, sym, dec = item
+        try:
+            bars, meta = self._retry(lambda: self.f.fetch_yahoo_ohlc(sym, "1y"), 2)
+            live = meta.get("regularMarketPrice")
+            with self.lock:
+                self.data["markets"][mid] = {
+                    "name": name, "sym": sym, "dec": dec, "live": live if live is not None else bars[-1]["c"],
+                    "prev": an.live_prev(bars, meta), "time": meta.get("regularMarketTime"),
+                    "series": [[b["date"], b["c"]] for b in bars], "src": "二次(Yahoo)"}
+            self._status(f"市場:{name}", True, f"Yahoo {sym}")
+        except Exception as e:  # noqa: BLE001
+            self._status(f"市場:{name}", False, repr(e))
+
     def job_news(self):
         items = []
 
@@ -388,6 +447,8 @@ class Engine:
         jobs = [("fx", lambda: self.job_fx(force)), ("news", self.job_news), ("calendar", self.job_calendar)]
         jobs += [(f"stock:{i[0]}", lambda i=i: self.job_stock(i)) for i in cat.INDICES]
         jobs += [(f"bond:{b[0]}", lambda b=b: (self.job_bond(b, force), self.job_bond_live(b))) for b in cat.BONDS]
+        jobs += [("curves", lambda: self.job_curves(force)), ("cot", lambda: self.job_cot(force))]
+        jobs += [(f"market:{m[0]}", lambda m=m: self.job_market(m)) for m in cat.MARKETS]
         jobs += [(f"ind:{i['id']}", lambda i=i: self.job_indicator(i, force)) for i in cat.INDICATORS]
         done = 0
         with ThreadPoolExecutor(max_workers=8) as ex:

@@ -579,6 +579,92 @@ def parse_bundesbank_csv(text: str):
     return res
 
 
+US_TENORS = [("BC_1MONTH", "1M"), ("BC_3MONTH", "3M"), ("BC_6MONTH", "6M"), ("BC_1YEAR", "1Y"), ("BC_2YEAR", "2Y"),
+             ("BC_3YEAR", "3Y"), ("BC_5YEAR", "5Y"), ("BC_7YEAR", "7Y"), ("BC_10YEAR", "10Y"), ("BC_20YEAR", "20Y"),
+             ("BC_30YEAR", "30Y")]
+JP_TENORS = {1: "1Y", 2: "2Y", 3: "3Y", 4: "4Y", 5: "5Y", 6: "6Y", 7: "7Y", 8: "8Y", 9: "9Y", 10: "10Y",
+             11: "15Y", 12: "20Y", 13: "25Y", 14: "30Y", 15: "40Y"}
+
+
+def parse_treasury_curve(xml: bytes):
+    """米財務省の日次イールドカーブ(全年限)。戻り値 [(日付, {年限: 利回り})]"""
+    out = []
+    names = {f.lower(): t for f, t in US_TENORS}
+    for el in ET.fromstring(xml).iter():
+        if _ltag(el) != "properties":
+            continue
+        dt, row = None, {}
+        for c in el:
+            t = _ltag(c)
+            if t == "new_date":
+                dt = (c.text or "")[:10]
+            elif t in names and _num(c.text) is not None:
+                row[names[t]] = _num(c.text)
+        if dt and row:
+            out.append((dt, row))
+    return sorted(dict(out).items())
+
+
+def fetch_treasury_curve(months: int = 14):
+    out = []
+    d = date.today().replace(day=1)
+    for _ in range(months):
+        url = ("https://home.treasury.gov/resource-center/data-chart-center/interest-rates/pages/xml?"
+               f"data=daily_treasury_yield_curve&field_tdr_date_value_month={d.year}{d.month:02d}")
+        try:
+            out += parse_treasury_curve(http_get(url))
+        except Exception:  # noqa: BLE001  一部の月が取れなくても続行
+            pass
+        d = (d.replace(day=1) - __import__("datetime").timedelta(days=1)).replace(day=1)
+    res = sorted(dict(out).items())
+    if not res:
+        raise ValueError("Treasury curve: no data")
+    return res
+
+
+def parse_mof_curve(text: str, since_year: int = 2025):
+    """財務省の国債金利(全年限)。戻り値 [(日付, {年限: 利回り})]"""
+    out = {}
+    for r in csv.reader(io.StringIO(text)):
+        m = re.fullmatch(r"([MTSHR])(\d+)\.(\d+)\.(\d+)", (r[0] if r else "").strip())
+        if not m:
+            continue
+        y = _ERA[m.group(1)] + int(m.group(2))
+        if y < since_year:
+            continue
+        row = {t: _num(r[i]) for i, t in JP_TENORS.items() if i < len(r) and _num(r[i]) is not None}
+        if row:
+            out[f"{y}-{int(m.group(3)):02d}-{int(m.group(4)):02d}"] = row
+    if not out:
+        raise ValueError("MOF curve: no data")
+    return sorted(out.items())
+
+
+def fetch_mof_curve(since_year: int = 2025):
+    raw = http_get("https://www.mof.go.jp/jgbs/reference/interest_rate/data/jgbcm_all.csv", timeout=60)
+    return parse_mof_curve(raw.decode("cp932", "replace"), since_year)
+
+
+def parse_cot(rows):
+    """CFTC(Socrata)の週次ポジション。非商業(投機筋)の買い・売り・建玉。戻り値 [[日付, 買い, 売り, 建玉]] 古い順"""
+    out = []
+    for r in rows:
+        d = str(r.get("report_date_as_yyyy_mm_dd", ""))[:10]
+        lg, sh, oi = _num(r.get("noncomm_positions_long_all")), _num(r.get("noncomm_positions_short_all")), _num(r.get("open_interest_all"))
+        if d and lg is not None and sh is not None:
+            out.append([d, lg, sh, oi])
+    out = sorted(out)
+    if not out:
+        raise ValueError("COT: no data")
+    return out
+
+
+def fetch_cot(code: str, limit: int = 60):
+    url = ("https://publicreporting.cftc.gov/resource/6dca-aqww.json?"
+           f"cftc_contract_market_code={urllib.parse.quote(code)}&$order=report_date_as_yyyy_mm_dd%20DESC&$limit={int(limit)}")
+    return parse_cot(json.loads(http_text(url, timeout=30)))
+
+
 def fetch_feed(url: str, limit: int = 25):
     return parse_feed(http_get(url), limit)
 

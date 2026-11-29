@@ -16,6 +16,7 @@
       <span id="updated">読み込み中…</span>
       <span id="countdown" class="muted"></span>
       <button id="reload" type="button">今すぐ再読み込み</button>
+      <button id="print" type="button" title="この画面を印刷 / PDFで保存">印刷/PDF</button>
       <button id="theme" type="button" title="表示テーマ切替">◐</button>
     </div>
   </div>
@@ -26,6 +27,8 @@
     <button data-tab="stocks">株価指数</button>
     <button data-tab="ind">経済指標</button>
     <button data-tab="bonds">国債</button>
+    <button data-tab="markets">市場環境</button>
+    <button data-tab="cb">中銀会合</button>
     <button data-tab="news">中銀・市場ニュース</button>
     <button data-tab="status">データ取得状況</button>
   </nav>
@@ -41,6 +44,7 @@
       <div class="card"><h2>通貨ペア <small>行をクリックでチャート</small></h2><div class="tbl" id="fx-table"></div></div>
       <div class="card detail" id="fx-detail"></div>
     </div>
+    <div id="fx-alerts"></div>
   </section>
 
   <section id="tab-stocks" class="tab">
@@ -68,7 +72,21 @@
       <div class="card" id="bond-c20"></div>
       <div class="card" id="bond-c1"></div>
     </div>
+    <div class="grid2">
+      <div class="card" id="bond-diff"></div>
+      <div class="card" id="bond-curve"></div>
+    </div>
   </section>
+
+  <section id="tab-markets" class="tab">
+    <div class="card" id="mk-risk"></div>
+    <div class="grid2">
+      <div class="card" id="mk-str"></div>
+      <div class="card" id="mk-cot"></div>
+    </div>
+  </section>
+
+  <section id="tab-cb" class="tab"><div id="cb-box"></div></section>
 
   <section id="tab-news" class="tab">
     <div class="toolbar">
@@ -93,9 +111,12 @@
   <p>データ:欧州中央銀行(ECB)・Eurostat・Bank of England・RBA・BLS/ONS(DBnomics経由)・FRB/BLS/日銀/BoE/ECB/ドイツ連銀/フランス銀行/RBA/中国人民銀行/BIS(ニュース)を優先し、取得できない場合のみ FRED・Yahoo Finance・Stooq を使用。各値の取得元は「取得元」列に表示。</p>
   <p>経済指標カレンダー(本日の指標):Forex Factory の無料週間カレンダー(重要度「高」「中」のみ。指標名は日本語に変換し、辞書にないものは自動翻訳)。</p>
   <p>ニュースの見出しは日本語に自動翻訳して表示しています(「機械翻訳」表示のもの。原文は見出しの下に併記)。内容の確認はリンク先の原文で行ってください。</p>
-  <p>本サイトは情報表示のみを目的としており、投資助言ではありません。数値には遅延・改定・欠損があり得ます。</p>
+  <p>本サイトは情報表示のみを目的としており、投資助言ではありません。数値には遅延・改定・欠損があり得ます。「確定値」は公式の日次公表値、「日中値」「当日」は Yahoo Finance(二次情報)の参考値で、遅延することがあります。投資の判断はご自身の責任で行ってください。</p>
+  <p>追加データ: イールドカーブ=米財務省・財務省 / 投機筋ポジション(COT)=米CFTC / VIX・ドル指数・原油・金・株価先物=Yahoo Finance(二次) / 中央銀行の会合日程=各中銀の公式発表。</p>
 </footer>
 <div id="tip" class="tip" hidden></div>
+<div id="toast" class="toast" hidden></div>
+<script src="extras.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

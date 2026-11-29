@@ -8,7 +8,7 @@ const EU_MEMBERS = ["FR", "DE"];
 
 const S = {
   data: null, tab: "overview", country: "ALL", impOnly: false,
-  sel: { fx: "USD/JPY", stocks: "N225", ind: "US_CPI", bonds: "US" },
+  sel: { fx: "USD/JPY", stocks: "N225", ind: "US_CPI", bonds: "US", diff: "US", curve: "US" },
   range: { fx: 2, stocks: 2, ind: 2 },
   nextAt: Date.now() + REFRESH_MS, hiddenAt: null,
 };
@@ -170,7 +170,7 @@ function sparkline(series) {
 const charts = new Map(); // el.id -> {series, opt}
 function mountChart(el, series, opt) { charts.set(el.id, { series, opt }); drawChart(el, series, opt); }
 new ResizeObserver(() => {
-  for (const [id, c] of charts) { const el = document.getElementById(id); if (el && el.offsetParent) drawChart(el, c.series, c.opt); }
+  for (const [id, c] of charts) { const el = document.getElementById(id); if (el && el.offsetParent) (c.redraw ? c.redraw() : drawChart(el, c.series, c.opt)); }
 }).observe(document.body);
 
 /* ------------------------------------------------------------ 詳細パネル */
@@ -180,7 +180,7 @@ function detailPanel(box, key, cfg) {
   const sm = summarize(cfg.series);
   const vis = cutYears(cfg.series, yrs);
   const rangeBtns = `<span class="seg"><button data-r="2" class="${yrs === 2 ? "on" : ""}">過去2年</button><button data-r="10" class="${yrs === 10 ? "on" : ""}" ${cfg.allow10 ? "" : 'disabled title="10年表示は重要指標・為替・株価のみ"'}>過去10年</button></span>`;
-  let h = `<h2><span>${esc(cfg.title)}</span>${rangeBtns}</h2>`;
+  let h = `<h2><span>${esc(cfg.title)}</span><span>${pngBtn("chart-" + key, cfg.title)} ${rangeBtns}</span></h2>`;
   if (!sm) { box.innerHTML = h + '<div class="empty">データを取得できていません(データ取得状況タブを参照)</div>'; return; }
   const first = vis.length ? vis[0][1] : null;
   h += `<div class="kpis">
@@ -200,6 +200,7 @@ function detailPanel(box, key, cfg) {
     if (b.disabled) return; S.range[key] = +b.dataset.r; detailPanel(box, key, cfg);
   }));
   mountChart($("#chart-" + key, box), vis, { dec: cfg.dec, unit: cfg.unit, freq: cfg.freq, id: key, title: cfg.title });
+  bindPng(box);
 }
 
 /* ------------------------------------------------------------ 各タブ */
@@ -215,9 +216,11 @@ function fxRows() {
 function renderFx() {
   const rows = fxRows();
   $("#fx-table").innerHTML = `<table><thead><tr><th>通貨ペア</th><th class="n">現在値</th><th class="n">前日比</th><th class="n">当日高値</th><th class="n">当日安値</th><th class="n">前日終値</th><th class="n">前週終値</th></tr></thead><tbody>${
-    rows.map((r) => `<tr class="click ${S.sel.fx === r.p ? "sel" : ""}" data-k="${r.p}"><td><b>${pairHtml(r.p)}</b></td><td class="n"><b>${fmt(r.last, r.dec)}</b></td><td class="n">${chg(r.d, r.dec)}<br><small>${r.pct != null ? fmt(r.pct, 2, true) + "%" : ""}</small></td>${["day_high", "day_low", "prev_close", "prev_week_close"].map((k) => `<td class="n">${fmt(r.e.levels?.[k], r.dec)}</td>`).join("")}</tr>`).join("")
-  }</tbody></table><p class="src">現在値・高値・安値・終値=Yahoo Finance の日足(参考・二次)。当日=最新の営業日、前週終値=前週最後の営業日の終値(土日・休場時は直近の営業日が「当日」)。下のチャートは欧州中央銀行(ECB)の日次参照レート(一次)で、クロス円はユーロ基準レートから算出。</p>`;
+    rows.map((r) => `<tr class="click ${S.sel.fx === r.p ? "sel" : ""}" data-k="${r.p}"><td><button type="button" class="star-btn" data-wl="${r.p}" title="ウォッチリストに追加/解除">${wl.has(r.p) ? "★" : "☆"}</button> <b>${pairHtml(r.p)}</b></td><td class="n"><b>${fmt(r.last, r.dec)}</b></td><td class="n">${chg(r.d, r.dec)}<br><small>${r.pct != null ? fmt(r.pct, 2, true) + "%" : ""}</small></td>${["day_high", "day_low", "prev_close", "prev_week_close"].map((k) => `<td class="n">${fmt(r.e.levels?.[k], r.dec)}</td>`).join("")}</tr>`).join("")
+  }</tbody></table><p class="src">現在値・高値・安値・終値=Yahoo Finance の日足(参考・二次。現在値は日中値で約5分ごとに更新)。当日=最新の営業日、前週終値=前週最後の営業日の終値(土日・休場時は直近の営業日が「当日」)。下のチャートは欧州中央銀行(ECB)の日次参照レート(一次)で、クロス円はユーロ基準レートから算出。</p>`;
   bindRows("#fx-table", "fx", renderFx);
+  $("#fx-table").querySelectorAll(".star-btn").forEach((b) => b.addEventListener("click", (ev) => { ev.stopPropagation(); wl.toggle(b.dataset.wl); renderFx(); }));
+  $("#fx-alerts").innerHTML = alertsCardHtml(); bindAlerts();
   if (!rows.find((r) => r.p === S.sel.fx) && rows.length) S.sel.fx = rows[0].p;
   const e = S.data.fx[S.sel.fx] || {};
   detailPanel($("#fx-detail"), "fx", { title: `${pairName(S.sel.fx)}(ECB日次参照レート)`, series: e.series || [], dec: fxDec(S.sel.fx), unit: "", freq: "D", allow10: true, src: e.src });
@@ -396,11 +399,13 @@ function renderBonds() {
     const v = vis.map((p) => p[1]);
     $(box).innerHTML = `<h2>${cname(S.sel.bonds)} 10年国債利回り <small>${label}</small></h2>
       <div class="kpis"><div>最新<b>${fmt(sm.value, 3)}%</b></div><div>期間内 高値 / 安値<b>${fmt(Math.max(...v), 3)} / ${fmt(Math.min(...v), 3)}</b></div><div>期間の変化<b>${chg(sm.value - vis[0][1], 3)}</b></div></div>
-      <div class="chart" id="${id}"></div><div class="src" style="margin-top:6px">取得元: ${srcBadge(e.src)}${yrs > 2 ? " ※1年より前は週ごとの最終値" : ""}</div>`;
+      <div class="chart" id="${id}"></div><div class="src" style="margin-top:6px">${pngBtn(id, cname(S.sel.bonds) + " 10年国債利回り " + label)} 取得元: ${srcBadge(e.src)}${yrs > 2 ? " ※1年より前は週ごとの最終値" : ""}</div>`;
     mountChart($("#" + id), vis, { dec: 3, unit: "%", freq: "D", id, title: label });
+    bindPng($(box));
   };
   panel("#bond-c20", "bond20", "過去20年の推移", 20);
   panel("#bond-c1", "bond1", "過去1年の推移", 1);
+  renderDiffs(); renderCurves();
 }
 
 function renderOverview() {
@@ -424,6 +429,7 @@ function renderOverview() {
     return `<td class="n click" data-go="bonds" data-k="${c}" style="cursor:pointer"><b>${fmt(nw.value, 3)}</b>%<br><small>${nw.change != null ? chg(nw.change, 3) : "月次"} ・ ${nw.label}</small></td>`;
   })()}</tr>`).join("");
   box.innerHTML = `
+    ${stripHtml()}${watchlistHtml()}
     <div class="card"><h2>為替 <small>現在値と過去2年の推移・クリックで詳細</small></h2><div class="grid">${tiles}</div></div>
     <div class="card"><h2>主要経済指標 <small>各国の最新値・前回比/クリックでチャート</small></h2><div class="tbl"><table><thead><tr><th>国</th>${cols.map(([, n]) => `<th class="n">${n}</th>`).join("")}<th class="n">10年債利回り</th></tr></thead><tbody>${mrows}</tbody></table></div>
       <p class="src">GDPは米国=前期比年率、中国=前年比、その他=前期比。フランス・ドイツの政策金利はECB預金ファシリティ金利。</p></div>
@@ -441,7 +447,7 @@ function bindRows(sel, key, rerender) {
 }
 
 /* ------------------------------------------------------------ 全体 */
-const RENDER = { overview: renderOverview, fx: renderFx, stocks: renderStocks, ind: renderInd, bonds: renderBonds, news: renderNews, status: renderStatus };
+const RENDER = { overview: renderOverview, fx: renderFx, stocks: renderStocks, ind: renderInd, bonds: renderBonds, markets: renderMarkets, cb: renderMeetings, news: renderNews, status: renderStatus };
 function render() { if (!S.data) return; charts.clear(); RENDER[S.tab](); }
 
 function setTab(t) {
@@ -471,6 +477,7 @@ async function load(force = false) {
     $("#updated").innerHTML = `データ取得: <b>${g.toLocaleString("ja-JP", { timeZone: "Asia/Tokyo", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" })}</b>`;
     if (ageMin > 120) { $("#notice").hidden = false; $("#notice").textContent = `データが ${Math.round(ageMin / 60)} 時間更新されていません。GitHub の Actions(自動取得)が停止している可能性があります。`; }
     if (!unchanged) { renderCountries(); render(); }
+    checkAlerts();
   } catch (e) {
     $("#notice").hidden = false;
     $("#notice").textContent = "データを読み込めませんでした(" + e.message + ")。初回はデータの準備に数分かかります。しばらくして再読み込みしてください。";
@@ -479,6 +486,7 @@ async function load(force = false) {
 }
 
 function tick() {
+  tickStrip(); checkEventAlerts();
   const ms = S.nextAt - Date.now();
   if (ms <= 0 && !document.hidden) load();
   const m = Math.max(0, Math.floor(ms / 60000)), s = Math.max(0, Math.floor((ms % 60000) / 1000));
@@ -501,6 +509,7 @@ document.addEventListener("DOMContentLoaded", () => {
   initTheme();
   document.querySelectorAll("#tabs button").forEach((b) => b.addEventListener("click", () => setTab(b.dataset.tab)));
   $("#reload").addEventListener("click", () => load(true));
+  $("#print").addEventListener("click", () => window.print());
   $("#imp-only").addEventListener("change", (e) => { S.impOnly = e.target.checked; render(); });
   $("#news-q").addEventListener("input", renderNews);
   $("#news-kind").addEventListener("change", renderNews);

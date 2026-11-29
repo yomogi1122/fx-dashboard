@@ -216,3 +216,36 @@ BONDS = [
 # 国債の当日値(日中)。Yahoo Finance(二次)。利回り(%)がそのまま入る銘柄のみ。無い国は表示しない
 BOND_LIVE = {"US": "^TNX", "JP": "^TMBMKJP-10Y", "GB": "^TMBMKGB-10Y",
              "FR": "^TMBMKFR-10Y", "DE": "^TMBMKDE-10Y", "AU": "^TMBMKAU-10Y"}
+
+# ---- 市場環境(Yahoo Finance・二次): id, 名称, シンボル, 小数桁
+MARKETS = [
+    ("VIX", "VIX(恐怖指数)", "^VIX", 2),
+    ("DXY", "ドル指数(DXY)", "DX-Y.NYB", 2),
+    ("WTI", "原油(WTI先物)", "CL=F", 2),
+    ("GOLD", "金(先物)", "GC=F", 1),
+    ("ES", "S&P500先物", "ES=F", 1),
+    ("NQ", "ナスダック100先物", "NQ=F", 1),
+]
+
+# ---- COT(米CFTC・一次): id, 名称, 先物契約コード(シカゴ・マーカンタイル取引所の通貨先物)
+COT_MARKETS = [("JPY", "円", "097741"), ("EUR", "ユーロ", "099741"), ("GBP", "英ポンド", "096742"), ("AUD", "豪ドル", "232741")]
+
+# ---- 中央銀行の政策会合(決定日)。各中銀の公式日程(2026年11月確認)。毎年更新が必要。
+#   FRB=連邦準備制度理事会 / 日銀=金融政策決定会合(2日目)/ ECB=理事会 / BoE=MPC発表日 / RBA=理事会(2日目)
+MEETINGS = [
+    {"bank": "FRB(米)", "country": "US", "ind": "US_RATE", "rate_name": "実効FF金利",
+     "dates": ["2026-12-09", "2027-01-27", "2027-03-17", "2027-04-28", "2027-06-09"],
+     "url": "https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm"},
+    {"bank": "日銀", "country": "JP", "ind": "JP_RATE", "rate_name": "無担保コール翌日物",
+     "dates": ["2026-12-18", "2027-01-22", "2027-03-18", "2027-04-28", "2027-06-11", "2027-07-22", "2027-09-22", "2027-10-29", "2027-12-17"],
+     "url": "https://www.boj.or.jp/mopo/mpmsche_minu/index.htm"},
+    {"bank": "ECB(ユーロ圏)", "country": "EU", "ind": "FR_RATE", "rate_name": "預金ファシリティ金利",
+     "dates": ["2026-12-17", "2027-02-04", "2027-03-18", "2027-04-29", "2027-06-10", "2027-07-22"],
+     "url": "https://www.ecb.europa.eu/press/calendars/mgcgc/html/index.en.html"},
+    {"bank": "BoE(英)", "country": "GB", "ind": "GB_RATE", "rate_name": "Bank Rate",
+     "dates": ["2026-12-17", "2027-02-04", "2027-03-18", "2027-04-29", "2027-06-17", "2027-07-29", "2027-09-16", "2027-11-04", "2027-12-16"],
+     "url": "https://www.bankofengland.co.uk/monetary-policy/upcoming-mpc-dates"},
+    {"bank": "RBA(豪)", "country": "AU", "ind": "AU_RATE", "rate_name": "キャッシュレート目標",
+     "dates": ["2026-12-08"],
+     "url": "https://www.rba.gov.au/schedules-events/calendar/"},
+]

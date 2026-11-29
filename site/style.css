@@ -153,3 +153,42 @@ footer { max-width: 1600px; margin: 0 auto; padding: 4px 20px 30px; font-size: 1
   .news .item { grid-template-columns: 1fr; }
   .news .by, .news .orig { grid-column: 1; }
 }
+
+/* ---------- トレーダー向け追加機能 */
+.strip { border-left: 3px solid var(--star); }
+.cdn { margin-bottom: 12px; font-size: 13px; }
+.cdn-row { display: grid; grid-template-columns: 150px 90px 90px 1fr auto; gap: 8px; padding: 3px 0; border-top: 1px solid var(--line); align-items: baseline; }
+.cdn-row.first { font-weight: 700; font-size: 14px; }
+.cdn-row .cdn-t { color: var(--up); font-variant-numeric: tabular-nums; }
+.mk-head { margin-bottom: 6px; font-size: 13px; }
+.mk-row { display: grid; grid-template-columns: 110px 1fr; gap: 8px; align-items: center; margin: 3px 0; font-size: 12px; }
+.mk-n.on { font-weight: 700; }
+.mk-track { position: relative; height: 12px; background: var(--surface-2); border: 1px solid var(--line); border-radius: 6px; overflow: hidden; }
+.mk-track i { position: absolute; top: 0; bottom: 0; opacity: .8; }
+.mk-now { position: absolute; top: -2px; bottom: -2px; width: 2px; background: var(--text); }
+.mk-axis { position: relative; height: 14px; margin-left: 118px; font-size: 10px; color: var(--text-2); }
+.mk-axis span { position: absolute; transform: translateX(-50%); }
+.str-row { display: grid; grid-template-columns: 70px 1fr 64px; gap: 8px; align-items: center; margin: 5px 0; font-size: 13px; }
+.str-track { position: relative; height: 14px; background: var(--surface-2); border-radius: 4px; }
+.str-track::before { content: ""; position: absolute; left: 50%; top: -2px; bottom: -2px; width: 1px; background: var(--text-2); }
+.str-track i { position: absolute; top: 2px; bottom: 2px; border-radius: 3px; }
+.str-track i.up { background: var(--up); } .str-track i.down { background: var(--down); } .str-track i.flat { background: var(--flat); }
+.str-v { text-align: right; font-weight: 600; }
+.star-btn { border: 0; background: none; cursor: pointer; font-size: 15px; color: var(--star); padding: 0 2px; }
+button.png { float: right; border: 1px solid var(--line); background: var(--surface); border-radius: 6px; font-size: 11px; padding: 1px 8px; cursor: pointer; color: var(--text-2); }
+.al-list { margin: 8px 0 0; padding-left: 18px; font-size: 13px; }
+.al-list button { margin-left: 8px; font-size: 11px; }
+.toast { position: fixed; right: 16px; bottom: 16px; max-width: 420px; background: var(--surface); border: 1px solid var(--star); border-left-width: 4px; border-radius: 8px; padding: 10px 14px; box-shadow: var(--shadow); z-index: 50; font-size: 13px; }
+@media (max-width: 700px) {
+  .cdn-row { grid-template-columns: 1fr 1fr; }
+  .mk-row { grid-template-columns: 78px 1fr; } .mk-axis { margin-left: 86px; }
+  .tabs { overflow-x: auto; white-space: nowrap; }
+}
+@media print {
+  .top .chips, .tabs, #reload, #theme, #print, .toolbar, button.png, .star-btn, #countdown, .toast { display: none !important; }
+  .top { position: static; box-shadow: none; }
+  body { background: #fff; color: #000; }
+  .card, .tile { box-shadow: none; break-inside: avoid; }
+  .tab:not(.on) { display: none !important; }
+  .split { display: block; }
+}

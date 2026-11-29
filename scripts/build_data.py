@@ -47,7 +47,7 @@ def load_seed(seed: str):
 def seed_to_engine(js: dict) -> dict:
     """公開済み data.json を Engine のキャッシュ形式に戻す"""
     raw = js.get("_engine") or {}
-    eng = {"fx": {}, "stocks": {}, "ind": {}, "bonds": {}, "bond_live": {}, "news": js.get("news", []), "calendar": js.get("calendar"),
+    eng = {"fx": {}, "stocks": {}, "ind": {}, "bonds": {}, "bond_live": {}, "curves": js.get("curves", {}), "cot": js.get("cot", {}), "markets": js.get("markets", {}), "news": js.get("news", []), "calendar": js.get("calendar"),
            "status": {}, "fx_hist_time": raw.get("fx_hist_time", 0)}
     for k, v in js.get("fx", {}).items():
         eng["fx"][k] = {"series": v.get("series", []), "src": v.get("src", ""), "live": v.get("live"),
@@ -76,7 +76,7 @@ def build(engine: Engine) -> dict:
         "countries": cat.COUNTRIES,
         "fx_pairs": [f"{b}/{q}" for b, q in cat.FX_PAIRS],
         "fx_country": cat.FX_COUNTRY,
-        "fx": {}, "stocks": {}, "indicators": {}, "bonds": {}, "news": d["news"][:300], "calendar": d.get("calendar"),
+        "fx": {}, "stocks": {}, "indicators": {}, "bonds": {}, "curves": d.get("curves", {}), "cot": d.get("cot", {}), "markets": {}, "meetings": cat.MEETINGS, "news": d["news"][:300], "calendar": d.get("calendar"),
         "status": d["status"],
         "_engine": {"fx_hist_time": d.get("fx_hist_time", 0)},
     }
@@ -98,6 +98,8 @@ def build(engine: Engine) -> dict:
             meta.update(series=rnd(v.get("series", [])), src=v.get("src", ""), src_id=v.get("src_id"),
                         fetched=v.get("fetched", 0), fallback_used=v.get("fallback_used", False), sig=v.get("sig"))
         out["indicators"][ind["id"]] = meta
+    for mid, m in d.get("markets", {}).items():
+        out["markets"][mid] = {**m, "series": rnd(m.get("series", []), 6)}
     for cc, name, _ in cat.BONDS:
         v = d["bonds"].get(cc)
         meta = {"country": cc, "name": name}
