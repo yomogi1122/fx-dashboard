@@ -42,6 +42,23 @@ def cut_years(series, years: int, ref: date | None = None):
     return [(d, v) for d, v in series if d >= s]
 
 
+def live_prev(bars, meta):
+    """日足と Yahoo の meta から「前日終値」を求める。
+    meta の chartPreviousClose は『取得範囲の直前』の終値で前日とは限らないため、日足から決める。
+    最新の足が現在の取引日なら1本前、そうでなければ最新の足の終値が前日終値。"""
+    if not bars:
+        return meta.get("previousClose") or meta.get("chartPreviousClose")
+    t, off = meta.get("regularMarketTime"), int(meta.get("gmtoffset") or 0)
+    today = None
+    if t:
+        from datetime import datetime, timezone
+        today = datetime.fromtimestamp(t + off, timezone.utc).strftime("%Y-%m-%d")
+    last_is_today = today is None or bars[-1]["date"] >= today
+    if last_is_today:
+        return bars[-2]["c"] if len(bars) > 1 else (meta.get("previousClose") or meta.get("chartPreviousClose"))
+    return bars[-1]["c"]
+
+
 def compact_long(series, keep_days: int = 400, ref: date | None = None):
     """長期の日次系列を軽量化する。直近 keep_days 日は日次のまま、それより古い分は週ごとの最終値にする。"""
     ref = ref or date.today()

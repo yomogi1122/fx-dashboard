@@ -171,6 +171,27 @@ def test_bonds():
     assert s.parse_bundesbank_csv("K;U;D;V\nX;P;2025-01-02;2,31\n") == [("2025-01-02", 2.31)]
     assert s.parse_mof_jgb("H17.1.4,0,0,0,0,0,0,0,0,0,1.3\n", 10, 2005)[0][0] == "2005-01-04"
 
+def test_bond_live():
+    bars = [{"date": "2026-11-26", "c": 1.0}, {"date": "2026-11-27", "c": 2.0}, {"date": "2026-11-28", "c": 3.0}]
+    t = 1796000000   # 当日の足が最新(2026-11-30 前後)の想定ではなく、日付で判定されることを確認
+    from datetime import datetime, timezone
+    d = datetime.fromtimestamp(t, timezone.utc).strftime("%Y-%m-%d")
+    assert an.live_prev(bars, {}) == 2.0                                  # 時刻なし=最新の足を当日扱い
+    assert an.live_prev(bars, {"regularMarketTime": t}) == 3.0            # 最新の足が過去日なら、その終値が前日終値
+    bars2 = bars + [{"date": d, "c": 4.0}]
+    assert an.live_prev(bars2, {"regularMarketTime": t}) == 3.0           # 最新の足が当日なら1本前
+    e = Engine(path=os.path.join(tempfile.mkdtemp(), "c.json"), fetchers=Fake())
+    e.refresh(force=True)
+    assert "US" not in e.data["bond_live"]                                # 偽Yahooの150は日次(約5)から離れすぎ→捨てる
+    assert e.data["status"]["国債当日:米国 10年国債"]["ok"] is False
+    class Y(Fake):
+        def fetch_yahoo_ohlc(self, sym, rng="1mo"):
+            return [{"date": "2026-11-26", "c": 1.0}, {"date": "2026-11-27", "c": 1.1}], {"regularMarketPrice": 1.2}
+    e2 = Engine(path=os.path.join(tempfile.mkdtemp(), "c.json"), fetchers=Y())
+    e2.refresh(force=True)
+    assert e2.data["bond_live"]["JP"]["value"] == 1.2 and e2.data["bond_live"]["JP"]["prev"] == 1.0
+    assert "CN" not in e2.data["bond_live"]                               # Yahoo銘柄なしの国は対象外
+
 def test_catalog_integrity():
     ids = [i["id"] for i in cat.INDICATORS]
     assert len(ids) == len(set(ids))

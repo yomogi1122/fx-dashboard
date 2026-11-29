@@ -47,7 +47,7 @@ def load_seed(seed: str):
 def seed_to_engine(js: dict) -> dict:
     """公開済み data.json を Engine のキャッシュ形式に戻す"""
     raw = js.get("_engine") or {}
-    eng = {"fx": {}, "stocks": {}, "ind": {}, "bonds": {}, "news": js.get("news", []), "calendar": js.get("calendar"),
+    eng = {"fx": {}, "stocks": {}, "ind": {}, "bonds": {}, "bond_live": {}, "news": js.get("news", []), "calendar": js.get("calendar"),
            "status": {}, "fx_hist_time": raw.get("fx_hist_time", 0)}
     for k, v in js.get("fx", {}).items():
         eng["fx"][k] = {"series": v.get("series", []), "src": v.get("src", ""), "live": v.get("live"),
@@ -60,6 +60,8 @@ def seed_to_engine(js: dict) -> dict:
                          "fetched": v.get("fetched", 0), "fallback_used": v.get("fallback_used", False),
                          "sig": v.get("sig")}
     for k, v in js.get("bonds", {}).items():
+        if v.get("live"):
+            eng["bond_live"][k] = v["live"]
         eng["bonds"][k] = {"series": v.get("series", []), "src": v.get("src", ""), "src_id": v.get("src_id"),
                            "country": v.get("country", k), "name": v.get("name", ""), "fetched": v.get("fetched", 0),
                            "fallback_used": v.get("fallback_used", False), "sig": v.get("sig")}
@@ -102,6 +104,8 @@ def build(engine: Engine) -> dict:
         if v:
             meta.update(series=rnd(v.get("series", []), 5), src=v.get("src", ""), src_id=v.get("src_id"),
                         fetched=v.get("fetched", 0), fallback_used=v.get("fallback_used", False), sig=v.get("sig"))
+        if d.get("bond_live", {}).get(cc):
+            meta["live"] = d["bond_live"][cc]
         out["bonds"][cc] = meta
     return out
 

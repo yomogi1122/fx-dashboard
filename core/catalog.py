@@ -212,3 +212,7 @@ BONDS = [
     ("AU", "豪州 10年国債", [_rba("f2-data", "FCMYGBAG10D"), _stooq("10auy.b")]),
     ("CN", "中国 10年国債", [_stooq("10cny.b")]),
 ]
+
+# 国債の当日値(日中)。Yahoo Finance(二次)。利回り(%)がそのまま入る銘柄のみ。無い国は表示しない
+BOND_LIVE = {"US": "^TNX", "JP": "^TMBMKJP-10Y", "GB": "^TMBMKGB-10Y",
+             "FR": "^TMBMKFR-10Y", "DE": "^TMBMKDE-10Y", "AU": "^TMBMKAU-10Y"}

@@ -46,7 +46,7 @@ class Engine:
         # 本番(fetchers未指定)のみ実際に翻訳する。テストでは外部通信しない
         self.translate = translator or (tr.translate_titles if fetchers is None else (lambda titles: ({}, "翻訳なし")))
         self.lock = threading.Lock()
-        self.data = {"fx": {}, "stocks": {}, "ind": {}, "bonds": {}, "news": [], "status": {}, "calendar": None,
+        self.data = {"fx": {}, "stocks": {}, "ind": {}, "bonds": {}, "bond_live": {}, "news": [], "status": {}, "calendar": None,
                      "updated": None, "fx_hist_time": 0}
         self._load()
 
@@ -109,7 +109,7 @@ class Engine:
                 lv = an.fx_levels(bars, ent["live"])
                 if lv:
                     ent["levels"] = lv
-                ent["live_prev"] = meta.get("chartPreviousClose") or meta.get("previousClose")
+                ent["live_prev"] = an.live_prev(bars, meta)
                 ent["live_time"] = meta.get("regularMarketTime")
                 self._status(f"為替:{name} 実勢", True, "Yahoo")
             except Exception as e:  # noqa: BLE001
@@ -223,6 +223,24 @@ class Engine:
             except Exception as e:  # noqa: BLE001
                 errs.append(f"{s['type']}:{e!r}")
         self._status(f"指標:{cat.COUNTRIES[ind['country']]} {ind['name']}", False, " | ".join(errs))
+
+    def job_bond_live(self, item):
+        """国債の当日値(Yahoo・日中)。取得できない国は表示しない。極端に離れた値(単位違い等)は捨てる"""
+        cc, name, _ = item
+        sym = cat.BOND_LIVE.get(cc)
+        if not sym:
+            return
+        try:
+            bars, meta = self._retry(lambda: self.f.fetch_yahoo_ohlc(sym, "1mo"), 2)
+            v, prev = meta.get("regularMarketPrice"), an.live_prev(bars, meta)
+            base = (self.data["bonds"].get(cc, {}).get("series") or [[None, None]])[-1][1]
+            if v is None or (base is not None and abs(v - base) > 1.5):
+                raise ValueError(f"値が不自然: {v} (日次 {base})")
+            with self.lock:
+                self.data["bond_live"][cc] = {"value": v, "prev": prev, "time": meta.get("regularMarketTime"), "sym": sym}
+            self._status(f"国債当日:{name}", True, f"Yahoo {sym} {v}")
+        except Exception as e:  # noqa: BLE001
+            self._status(f"国債当日:{name}", False, repr(e))
 
     def job_bond(self, item, force=False):
         """10年国債利回り(日次)。過去20年分。直近約1年は日次、それより前は週次に間引いて保存する"""
@@ -369,7 +387,7 @@ class Engine:
     def refresh(self, force=False, progress=None):
         jobs = [("fx", lambda: self.job_fx(force)), ("news", self.job_news), ("calendar", self.job_calendar)]
         jobs += [(f"stock:{i[0]}", lambda i=i: self.job_stock(i)) for i in cat.INDICES]
-        jobs += [(f"bond:{b[0]}", lambda b=b: self.job_bond(b, force)) for b in cat.BONDS]
+        jobs += [(f"bond:{b[0]}", lambda b=b: (self.job_bond(b, force), self.job_bond_live(b))) for b in cat.BONDS]
         jobs += [(f"ind:{i['id']}", lambda i=i: self.job_indicator(i, force)) for i in cat.INDICATORS]
         done = 0
         with ThreadPoolExecutor(max_workers=8) as ex:

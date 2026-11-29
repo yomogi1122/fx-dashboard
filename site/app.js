@@ -349,6 +349,17 @@ function renderStatus() {
 /* ------------------------------------------------------------ 国債(10年債利回り) */
 const isDailySeries = (s) => s && s.length > 1 && (Date.parse(s[s.length - 1][0]) - Date.parse(s[s.length - 2][0])) / 864e5 <= 10;
 
+// 当日値(Yahoo・日中)があればそれを、なければ日次の最新値を返す
+function bondNow(e) {
+  const sm = summarize(e.series), lv = e.live;
+  if (lv && lv.value != null && sm) {
+    const day = lv.time ? new Date(lv.time * 1000).toLocaleString("ja-JP", { timeZone: "Asia/Tokyo", month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" }) : "";
+    return { value: lv.value, change: lv.prev != null ? lv.value - lv.prev : null, label: "当日 " + day, live: true };
+  }
+  if (!sm) return null;
+  return { value: sm.value, change: isDailySeries(e.series) ? sm.change : null, label: sm.date, live: false };
+}
+
 function renderBonds() {
   const B = S.data.bonds || {};
   const ids = CODES.filter((c) => B[c] && inCountry(c));
@@ -356,10 +367,10 @@ function renderBonds() {
     ids.map((c) => {
       const e = B[c], sm = summarize(e.series);
       if (!sm) return `<tr class="fail click ${S.sel.bonds === c ? "sel" : ""}" data-k="${c}"><td><b>${cname(c)}</b></td><td colspan="4">取得できていません(データ取得状況タブを参照)</td></tr>`;
-      const daily = isDailySeries(e.series);
-      return `<tr class="click ${S.sel.bonds === c ? "sel" : ""}" data-k="${c}"><td><b>${cname(c)}</b></td><td class="n"><b>${fmt(sm.value, 3)}</b></td><td class="n">${daily ? chg(sm.change, 3) : '<span class="flat">日次なし</span>'}</td><td>${sm.date}${daily ? "" : ' <span class="badge stale" title="日次の取得元が使えず月次データです">月次</span>'}</td><td class="src">${srcBadge(e.src)}${e.fallback_used ? "(代替)" : ""}</td></tr>`;
+      const daily = isDailySeries(e.series), nw = bondNow(e);
+      return `<tr class="click ${S.sel.bonds === c ? "sel" : ""}" data-k="${c}"><td><b>${cname(c)}</b></td><td class="n"><b>${fmt(nw.value, 3)}</b></td><td class="n">${nw.change != null ? chg(nw.change, 3) : '<span class="flat">日次なし</span>'}</td><td>${nw.label}${daily || nw.live ? "" : ' <span class="badge stale" title="日次の取得元が使えず月次データです">月次</span>'}${nw.live ? ` <small class="muted">(確定値 ${sm.date}: ${fmt(sm.value, 3)})</small>` : ""}</td><td class="src">${srcBadge(e.src)}${e.fallback_used ? "(代替)" : ""}${nw.live ? ' <span class="badge">当日=二次(Yahoo)</span>' : ""}</td></tr>`;
     }).join("") || '<tr><td colspan="5" class="empty">該当するデータがありません</td></tr>'
-  }</tbody></table><p class="src">前日比は直前の営業日からの利回りの差(%ポイント。0.010=1bp)です。一次情報の日次データが取れない国は Stooq(二次)または月次データで代替し、その旨を表示します。</p>`;
+  }</tbody></table><p class="src">「当日」は Yahoo Finance(二次)の日中値で、約5分ごとに更新されます(取得できない国は日次の確定値)。前日比は前営業日終値からの利回りの差(%ポイント。0.010=1bp)です。一次情報の日次データが取れない国は Stooq(二次)または月次データで代替し、その旨を表示します。</p>`;
   bindRows("#bond-table", "bonds", renderBonds);
 
   // 過去20日: 各国の直近20営業日の日付を集め、新しい順に20行
@@ -374,7 +385,7 @@ function renderBonds() {
   const days = [...new Set(Object.values(per).flatMap((x) => x.dates))].sort().reverse().slice(0, 20);
   const dc = ids.filter((c) => per[c]);
   $("#bond-days").innerHTML = dc.length ? `<table><thead><tr><th>日付</th>${dc.map((c) => `<th class="n">${cname(c)}</th>`).join("")}</tr></thead><tbody>${
-    days.map((d) => `<tr><td>${d}</td>${dc.map((c) => { const x = per[c].m.get(d); return x && per[c].dates.includes(d) ? `<td class="n"><b>${fmt(x.v, 3)}</b><br><small>${chg(x.d, 3)}</small></td>` : '<td class="n muted">-</td>'; }).join("")}</tr>`).join("")
+    (dc.some((c) => B[c].live) ? [`<tr class="hi"><td><b>当日(日中値)</b></td>${dc.map((c) => { const nw = B[c].live ? bondNow(B[c]) : null; return nw ? `<td class="n"><b>${fmt(nw.value, 3)}</b><br><small>${chg(nw.change, 3)}</small></td>` : '<td class="n muted">-</td>'; }).join("")}</tr>`] : []).concat(days.map((d) => `<tr><td>${d}</td>${dc.map((c) => { const x = per[c].m.get(d); return x && per[c].dates.includes(d) ? `<td class="n"><b>${fmt(x.v, 3)}</b><br><small>${chg(x.d, 3)}</small></td>` : '<td class="n muted">-</td>'; }).join("")}</tr>`)).join("")
   }</tbody></table><p class="src">数値=利回り(%)、下段=前日比(%ポイント)。休場日などで値がない日は「-」です。</p>` : '<div class="empty">日次データがありません</div>';
 
   if (!ids.includes(S.sel.bonds) && ids.length) S.sel.bonds = ids[0];
@@ -408,9 +419,9 @@ function renderOverview() {
     if (!sm) return `<td class="n muted">-</td>`;
     return `<td class="n click" data-go="ind" data-k="${k}" style="cursor:pointer"><b>${fmt(sm.value, v.decimals)}</b>%<br><small>${chg(sm.change, v.decimals)} ・ ${periodLabel(sm.date, v.freq)}${staleMark(sm.date, v.freq)}</small></td>`;
   }).join("")}${(() => {
-    const e = (S.data.bonds || {})[c], sm = e && summarize(e.series);
-    if (!sm) return '<td class="n muted">-</td>';
-    return `<td class="n click" data-go="bonds" data-k="${c}" style="cursor:pointer"><b>${fmt(sm.value, 3)}</b>%<br><small>${isDailySeries(e.series) ? chg(sm.change, 3) : "月次"} ・ ${sm.date}</small></td>`;
+    const e = (S.data.bonds || {})[c], nw = e && bondNow(e);
+    if (!nw) return '<td class="n muted">-</td>';
+    return `<td class="n click" data-go="bonds" data-k="${c}" style="cursor:pointer"><b>${fmt(nw.value, 3)}</b>%<br><small>${nw.change != null ? chg(nw.change, 3) : "月次"} ・ ${nw.label}</small></td>`;
   })()}</tr>`).join("");
   box.innerHTML = `
     <div class="card"><h2>為替 <small>現在値と過去2年の推移・クリックで詳細</small></h2><div class="grid">${tiles}</div></div>
