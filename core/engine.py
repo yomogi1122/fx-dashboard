@@ -1,0 +1,218 @@
+"""取得ジョブの実行・キャッシュ・フォールバック制御。GUIから独立しており単体テスト可能。"""
+from __future__ import annotations
+
+import json
+import os
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from datetime import datetime, timedelta, timezone
+
+JST = timezone(timedelta(hours=9))
+
+from . import analysis as an
+from . import catalog as cat
+from . import sources as src
+
+TTL_IND = 3 * 3600      # 経済指標は月次/四半期なので3時間キャッシュ
+TTL_FXHIST = 6 * 3600   # ECBの長期履歴は6時間キャッシュ
+KEEP_YEARS = 10
+
+TIER = {"ecb": "一次(公式API)", "eurostat": "一次(公式API)", "boe": "一次(公式API)",
+        "rba": "一次(公式API)", "dbnomics": "一次(DBnomics経由)", "fred": "二次(FRED)",
+        "yahoo": "二次(Yahoo)", "stooq": "二次(Stooq)"}
+
+
+def data_dir() -> str:
+    base = os.environ.get("LOCALAPPDATA") or os.path.expanduser("~")
+    d = os.path.join(base, "FXDash")
+    os.makedirs(d, exist_ok=True)
+    return d
+
+
+class Engine:
+    def __init__(self, path: str | None = None, fetchers=None):
+        self.path = path or os.path.join(data_dir(), "cache.json")
+        self.f = fetchers or src          # テスト時に差し替え
+        self.lock = threading.Lock()
+        self.data = {"fx": {}, "stocks": {}, "ind": {}, "news": [], "status": {},
+                     "updated": None, "fx_hist_time": 0}
+        self._load()
+
+    # ------------------------------------------------------------ cache
+    def _load(self):
+        try:
+            with open(self.path, encoding="utf-8") as fh:
+                self.data.update(json.load(fh))
+        except (OSError, ValueError):
+            pass
+
+    def save(self):
+        tmp = self.path + ".tmp"
+        with self.lock:
+            with open(tmp, "w", encoding="utf-8") as fh:
+                json.dump(self.data, fh, ensure_ascii=False)
+        os.replace(tmp, self.path)
+
+    def _status(self, name, ok, msg=""):
+        with self.lock:
+            self.data["status"][name] = {"ok": ok, "msg": msg,
+                                         "time": datetime.now(JST).strftime("%m/%d %H:%M")}
+
+    # ------------------------------------------------------------ 個別ジョブ
+    def _retry(self, fn, tries=2):
+        last = None
+        for i in range(tries):
+            try:
+                return fn()
+            except Exception as e:  # noqa: BLE001
+                last = e
+                time.sleep(1.0 * (i + 1))
+        raise last
+
+    def job_fx(self, force=False):
+        """為替: ECB参照レート(一次) + Yahooのリアルタイム参考値(二次)"""
+        stale = force or (time.time() - self.data.get("fx_hist_time", 0) > TTL_FXHIST) or not self.data["fx"]
+        hist = None
+        if stale:
+            try:
+                hist = self._retry(self.f.fetch_ecb_fx_hist)
+                self._status("為替:ECB参照レート(履歴)", True, f"{len(hist)}営業日")
+            except Exception as e:  # noqa: BLE001
+                self._status("為替:ECB参照レート(履歴)", False, repr(e))
+        for base, quote in cat.FX_PAIRS:
+            name = f"{base}/{quote}"
+            ent = self.data["fx"].get(name, {})
+            try:
+                if hist:
+                    s = src.cross_series(hist, base, quote)
+                    s = an.cut_years(s, KEEP_YEARS)
+                    ent["series"] = s
+                    ent["src"] = TIER["ecb"] + "・日次参照レート"
+            except Exception as e:  # noqa: BLE001
+                self._status(f"為替:{name}", False, repr(e))
+            # リアルタイム参考値
+            try:
+                _, meta = self._retry(lambda: self.f.fetch_yahoo(f"{base}{quote}=X", "5d"), 2)
+                ent["live"] = meta.get("regularMarketPrice")
+                ent["live_prev"] = meta.get("chartPreviousClose") or meta.get("previousClose")
+                ent["live_time"] = meta.get("regularMarketTime")
+                self._status(f"為替:{name} 実勢", True, "Yahoo")
+            except Exception as e:  # noqa: BLE001
+                self._status(f"為替:{name} 実勢", False, repr(e))
+            if ent.get("series") or ent.get("live"):
+                with self.lock:
+                    self.data["fx"][name] = ent
+        if hist:
+            self.data["fx_hist_time"] = time.time()
+
+    def job_stock(self, item):
+        sid, cc, name, ysym, ssym = item
+        series, tag = None, None
+        try:
+            series, _ = self._retry(lambda: self.f.fetch_yahoo(ysym, "10y"))
+            tag = "yahoo"
+        except Exception as e1:  # noqa: BLE001
+            try:
+                series = self._retry(lambda: self.f.fetch_stooq(ssym))
+                tag = "stooq"
+            except Exception as e2:  # noqa: BLE001
+                self._status(f"株価:{name}", False, f"yahoo:{e1!r} / stooq:{e2!r}")
+                return
+        series = an.cut_years(series, KEEP_YEARS)
+        with self.lock:
+            self.data["stocks"][sid] = {"series": series, "src": TIER[tag], "country": cc, "name": name}
+        self._status(f"株価:{name}", True, TIER[tag])
+
+    def _fetch_source(self, s):
+        t = s["type"]
+        if t == "fred":
+            return self.f.fetch_fred(s["id"])
+        if t == "dbnomics":
+            return self.f.fetch_dbnomics(s["id"])
+        if t == "eurostat":
+            return self.f.fetch_eurostat(s["dataset"], s["params"])
+        if t == "ecb":
+            return self.f.fetch_ecb(s["key"])
+        if t == "boe":
+            return self.f.fetch_boe(s["code"])
+        if t == "rba":
+            return self.f.fetch_rba(s["table"], s["series"])
+        raise ValueError(f"unknown source type {t}")
+
+    def job_indicator(self, ind, force=False):
+        cur = self.data["ind"].get(ind["id"])
+        if cur and not force and time.time() - cur.get("fetched", 0) < TTL_IND and cur.get("series"):
+            return
+        errs = []
+        for s in ind["sources"]:
+            try:
+                raw = self._retry(lambda s=s: self._fetch_source(s))
+                series = an.transform(raw, ind["transform"], ind["freq"])
+                series = an.cut_years(series, KEEP_YEARS)
+                if not series:
+                    raise ValueError("変換後データなし")
+                with self.lock:
+                    self.data["ind"][ind["id"]] = {
+                        "series": series, "src": TIER[s["type"]], "src_id": s.get("id") or s.get("key")
+                        or s.get("dataset") or s.get("code") or s.get("series"),
+                        "fetched": time.time(), "fallback_used": s is not ind["sources"][0]}
+                self._status(f"指標:{cat.COUNTRIES[ind['country']]} {ind['name']}", True,
+                             f"{TIER[s['type']]} / 最新 {series[-1][0]}")
+                return
+            except Exception as e:  # noqa: BLE001
+                errs.append(f"{s['type']}:{e!r}")
+        self._status(f"指標:{cat.COUNTRIES[ind['country']]} {ind['name']}", False, " | ".join(errs))
+
+    def job_news(self):
+        items = []
+
+        def one(country, name, kind, url, tier):
+            try:
+                if kind == "rss":
+                    rows = self._retry(lambda: self.f.fetch_feed(url))
+                else:
+                    u, must = url.split("|")
+                    rows = self._retry(lambda: self.f.fetch_html_links(u, must))
+                for r in rows:
+                    r.update(country=country, source=name, tier=tier)
+                self._status(f"ニュース:{name}", True, f"{len(rows)}件")
+                return rows
+            except Exception as e:  # noqa: BLE001
+                self._status(f"ニュース:{name}", False, repr(e))
+                return []
+
+        with ThreadPoolExecutor(max_workers=6) as ex:
+            futs = [ex.submit(one, c, n, k, u, "一次") for c, n, k, u in cat.NEWS_FEEDS]
+            futs += [ex.submit(one, c, f"株式({sym})", "rss", cat.STOCK_NEWS_URL.format(sym=sym), "二次")
+                     for c, sym in cat.STOCK_NEWS_SYMBOLS]
+            for f in as_completed(futs):
+                items += f.result()
+        seen, uniq = set(), []
+        for it in sorted(items, key=lambda x: x.get("time", ""), reverse=True):
+            k = it["link"] or it["title"]
+            if k not in seen:
+                seen.add(k)
+                uniq.append(it)
+        if uniq:
+            with self.lock:
+                self.data["news"] = uniq[:400]
+
+    # ------------------------------------------------------------ 全体
+    def refresh(self, force=False, progress=None):
+        jobs = [("fx", lambda: self.job_fx(force)), ("news", self.job_news)]
+        jobs += [(f"stock:{i[0]}", lambda i=i: self.job_stock(i)) for i in cat.INDICES]
+        jobs += [(f"ind:{i['id']}", lambda i=i: self.job_indicator(i, force)) for i in cat.INDICATORS]
+        done = 0
+        with ThreadPoolExecutor(max_workers=8) as ex:
+            futs = {ex.submit(fn): n for n, fn in jobs}
+            for f in as_completed(futs):
+                try:
+                    f.result()
+                except Exception as e:  # noqa: BLE001
+                    self._status(futs[f], False, repr(e))
+                done += 1
+                if progress:
+                    progress(done, len(jobs))
+        self.data["updated"] = datetime.now(JST).strftime("%Y-%m-%d %H:%M")
+        self.save()

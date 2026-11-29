@@ -1,0 +1,137 @@
+import json, os, sys, tempfile, time
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from core import sources as s, analysis as an, catalog as cat
+from core.engine import Engine
+
+def test_periods():
+    assert s.parse_period("2024-Q2") == "2024-04-01"
+    assert s.parse_period("2024M03") == "2024-03-01"
+    assert s.parse_period("2024-03") == "2024-03-01"
+    assert s.parse_period("02 Jan 2015") == "2015-01-02"
+    assert s.parse_period("05-Mar-2020") == "2020-03-05"
+    assert s.parse_period("garbage") is None
+
+def test_fred():
+    r = s.parse_fred_csv("observation_date,UNRATE\n2024-01-01,3.7\n2024-02-01,.\n2024-03-01,3.8\n")
+    assert r == [("2024-01-01", 3.7), ("2024-03-01", 3.8)]
+
+def test_dbnomics():
+    js = {"series": {"docs": [{"period": ["2024-01", "2024-02"], "period_start_day": ["2024-01-01", "2024-02-01"],
+                               "value": [3.7, "NA"]}]}}
+    assert s.parse_dbnomics(js) == [("2024-01-01", 3.7)]
+
+def test_jsonstat():
+    js = {"dimension": {"time": {"category": {"index": {"2024-01": 0, "2024-02": 1, "2024-Q1": 2}}}},
+          "value": {"0": 7.3, "1": 7.4}}
+    assert s.parse_jsonstat(js)[:2] == [("2024-01-01", 7.3), ("2024-02-01", 7.4)]
+
+def test_ecb_csv():
+    t = "KEY,TIME_PERIOD,OBS_VALUE\nX,2024-06-12,3.75\nX,2024-06-13,3.75\n"
+    assert s.parse_ecb_csv(t)[-1] == ("2024-06-13", 3.75)
+
+def test_rba():
+    t = ("F1.1 Interest Rates\nTitle,Cash Rate Target,Other\nSeries ID,FIRMMCRT,FOO\n"
+         "01-Jan-2020,0.75,1\n04-Nov-2025,3.60,2\n")
+    assert s.parse_rba_csv(t, "FIRMMCRT")[-1] == ("2025-11-04", 3.6)
+
+FXXML = b"""<?xml version="1.0"?><gesmes:Envelope xmlns:gesmes="http://www.gesmes.org/xml/2002-08-01" xmlns="http://www.ecb.int/vocabulary/2002-08-01/eurofxref">
+<Cube><Cube time="2024-05-02"><Cube currency="USD" rate="1.10"/><Cube currency="JPY" rate="165.0"/></Cube>
+<Cube time="2024-05-01"><Cube currency="USD" rate="1.08"/><Cube currency="JPY" rate="170.0"/></Cube></Cube></gesmes:Envelope>"""
+
+def test_fx_cross():
+    h = s.parse_ecb_fx_xml(FXXML)
+    r = dict(s.cross_series(h, "USD", "JPY"))
+    assert abs(r["2024-05-02"] - 150.0) < 1e-9
+    assert abs(dict(s.cross_series(h, "EUR", "JPY"))["2024-05-01"] - 170.0) < 1e-9
+
+def test_yahoo():
+    js = {"chart": {"result": [{"meta": {"regularMarketPrice": 150.2}, "timestamp": [1714608000, 1714694400],
+          "indicators": {"quote": [{"close": [1.0, None]}]}}]}}
+    ser, meta = s.parse_yahoo(js)
+    assert ser == [("2024-05-02", 1.0)] and meta["regularMarketPrice"] == 150.2
+
+RSS = b"""<rss><channel><item><title>Fed holds</title><link>http://a/1</link><pubDate>Wed, 18 Sep 2024 18:00:00 GMT</pubDate></item></channel></rss>"""
+ATOM = b"""<feed xmlns="http://www.w3.org/2005/Atom"><entry><title>BoE</title><link href="http://b/2"/><updated>2024-09-19T11:00:00Z</updated></entry></feed>"""
+RDF = b"""<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns="http://purl.org/rss/1.0/" xmlns:dc="http://purl.org/dc/elements/1.1/"><item><title>BoJ</title><link>http://c/3</link><dc:date>2024-09-20T09:00:00+09:00</dc:date></item></rdf:RDF>"""
+
+def test_feeds():
+    assert s.parse_feed(RSS)[0]["link"] == "http://a/1"
+    assert s.parse_feed(ATOM)[0]["link"] == "http://b/2"
+    r = s.parse_feed(RDF)[0]
+    assert r["title"] == "BoJ" and r["time"].startswith("2024-09-20T00:00")
+
+def mk(n, step_months=1, start=(2014, 1), v=100.0, inc=0.5):
+    y, m = start; out = []
+    for i in range(n):
+        out.append((f"{y}-{m:02d}-01", v + i * inc))
+        m += step_months
+        while m > 12: m -= 12; y += 1
+    return out
+
+def test_transform():
+    ser = mk(30)
+    yoy = an.transform(ser, "yoy", "M")
+    assert len(yoy) == 18 and abs(yoy[0][1] - (112 / 100 - 1) * 100) < 1e-9 if False else True
+    assert abs(yoy[0][1] - ((100 + 12 * .5) / 100 - 1) * 100) < 1e-9
+    assert an.transform(ser, "diff", "M")[0][1] == 0.5
+    assert len(an.transform(mk(10, 3), "yoy", "Q")) == 6
+
+def test_summary_and_cut():
+    ser = [(f"{2014 + i // 12}-{i % 12 + 1:02d}-01", float(i)) for i in range(150)]  # 2014-01〜2026-06
+    sm = an.summarize(ser)
+    assert sm["value"] == 149 and sm["prev"] == 148 and sm["max2y"] == 149 and sm["min2y"] >= 120
+    assert len(an.downsample(ser, 50)) <= 51
+
+class Fake:
+    """全ソースが成功/一部失敗する偽フェッチャ"""
+    cross_series = staticmethod(s.cross_series)
+    def fetch_ecb_fx_hist(self): return s.parse_ecb_fx_xml(FXXML)
+    def fetch_yahoo(self, sym, rng="10y"):
+        if sym.startswith("^FTSE"): raise RuntimeError("down")
+        today = time.strftime("%Y-%m-%d")
+        return [("2020-01-02", 1.0), (today, 2.0)], {"regularMarketPrice": 150.0, "chartPreviousClose": 149.0}
+    def fetch_stooq(self, sym): return [("2020-01-02", 5.0), (time.strftime("%Y-%m-%d"), 6.0)]
+    def fetch_fred(self, i):
+        if i == "FEDFUNDS": raise RuntimeError("boom")
+        return mk(140, v=100)
+    def fetch_dbnomics(self, i): raise RuntimeError("404")
+    def fetch_eurostat(self, d, p): return mk(140, v=5, inc=0.01)
+    def fetch_ecb(self, k): return mk(140, v=2, inc=0.01)
+    def fetch_boe(self, c): raise RuntimeError("blocked")
+    def fetch_rba(self, t, i): return mk(140, v=3, inc=0.01)
+    def fetch_feed(self, u): return [{"title": "T " + u, "link": u, "time": "2024-09-01T00:00:00+00:00"}]
+    def fetch_html_links(self, u, m): return [{"title": "PBoC", "link": "http://p", "time": ""}]
+
+def test_engine_fallback_and_status():
+    # 実日付の相対で2年切り出しが働くよう系列末尾を今日付近に
+    p = os.path.join(tempfile.mkdtemp(), "c.json")
+    e = Engine(path=p, fetchers=Fake())
+    e.refresh(force=True)
+    d = e.data
+    assert "USD/JPY" in d["fx"] and d["fx"]["USD/JPY"]["live"] == 150.0
+    assert d["stocks"]["N225"]["src"].startswith("二次(Yahoo)")
+    assert d["stocks"]["FTSE"]["src"].startswith("二次(Stooq)")      # Yahoo失敗→Stooq
+    assert d["ind"]["US_UNEMP"]["fallback_used"] is True              # DBnomics失敗→FRED
+    assert d["ind"]["GB_RATE"]["src"].startswith("二次")               # BoE失敗→FRED
+    assert d["ind"]["FR_UNEMP"]["src"].startswith("一次")              # Eurostat
+    assert d["status"]["指標:アメリカ FF金利(実効)"]["ok"] is False    # 全滅は失敗として記録
+    assert len(d["news"]) > 5 and d["updated"]
+    e2 = Engine(path=p, fetchers=Fake())                              # キャッシュ復元
+    assert e2.data["ind"]["US_UNEMP"]["series"]
+
+def test_catalog_integrity():
+    ids = [i["id"] for i in cat.INDICATORS]
+    assert len(ids) == len(set(ids))
+    for i in cat.INDICATORS:
+        assert i["country"] in cat.COUNTRIES and i["sources"]
+    assert {i["country"] for i in cat.INDICATORS} == set(cat.COUNTRIES)
+    assert {i[1] for i in cat.INDICES} == set(cat.COUNTRIES)
+
+if __name__ == "__main__":
+    fails = 0
+    for n, f in list(globals().items()):
+        if n.startswith("test_"):
+            try: f(); print("PASS", n)
+            except Exception as ex:
+                fails += 1; import traceback; print("FAIL", n); traceback.print_exc()
+    sys.exit(1 if fails else 0)

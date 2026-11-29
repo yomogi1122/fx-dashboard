@@ -1,0 +1,47 @@
+name: データ取得とサイト公開
+
+on:
+  schedule:
+    - cron: "7,37 * * * *"   # 30分ごと(UTC。混雑する毎時0分を避けて7分・37分)
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: テスト
+        run: python -I tests/test_core.py
+      - name: 各国の一次情報からデータ取得
+        run: |
+          python scripts/build_data.py \
+            --seed "https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}/data/data.json"
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

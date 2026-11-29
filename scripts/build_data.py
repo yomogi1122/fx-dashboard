@@ -1,0 +1,125 @@
+"""GitHub Actions から30分ごとに実行。各国の一次情報を取得し site/data/data.json を作る。
+
+python scripts/build_data.py [--seed 前回のdata.jsonのURLかパス] [--out site/data/data.json]
+前回分を種(キャッシュ)として読み込むので、ある取得元が一時的に落ちても前回値で表示が続きます。
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import sys
+import time
+import urllib.request
+from datetime import datetime, timedelta, timezone
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, ROOT)
+
+from core import catalog as cat  # noqa: E402
+from core.engine import Engine  # noqa: E402
+
+JST = timezone(timedelta(hours=9))
+
+
+def rnd(series, sig=6):
+    out = []
+    for d, v in series:
+        out.append([d, float(f"{v:.{sig}g}")])
+    return out
+
+
+def load_seed(seed: str):
+    if not seed:
+        return None
+    try:
+        if seed.startswith("http"):
+            req = urllib.request.Request(seed, headers={"User-Agent": "FXDash"})
+            with urllib.request.urlopen(req, timeout=30) as r:
+                return json.loads(r.read().decode("utf-8"))
+        with open(seed, encoding="utf-8") as fh:
+            return json.load(fh)
+    except Exception as e:  # noqa: BLE001
+        print(f"seed not loaded: {e!r}", file=sys.stderr)
+        return None
+
+
+def seed_to_engine(js: dict) -> dict:
+    """公開済み data.json を Engine のキャッシュ形式に戻す"""
+    raw = js.get("_engine") or {}
+    eng = {"fx": {}, "stocks": {}, "ind": {}, "news": js.get("news", []),
+           "status": {}, "fx_hist_time": raw.get("fx_hist_time", 0)}
+    for k, v in js.get("fx", {}).items():
+        eng["fx"][k] = {"series": v.get("series", []), "src": v.get("src", ""), "live": v.get("live"),
+                        "live_prev": v.get("live_prev"), "live_time": v.get("live_time")}
+    for k, v in js.get("stocks", {}).items():
+        eng["stocks"][k] = {"series": v.get("series", []), "src": v.get("src", ""),
+                            "country": v.get("country"), "name": v.get("name")}
+    for k, v in js.get("indicators", {}).items():
+        eng["ind"][k] = {"series": v.get("series", []), "src": v.get("src", ""), "src_id": v.get("src_id"),
+                         "fetched": v.get("fetched", 0), "fallback_used": v.get("fallback_used", False)}
+    return eng
+
+
+def build(engine: Engine) -> dict:
+    d = engine.data
+    now = datetime.now(JST)
+    out = {
+        "generated": now.isoformat(timespec="seconds"),
+        "countries": cat.COUNTRIES,
+        "fx_pairs": [f"{b}/{q}" for b, q in cat.FX_PAIRS],
+        "fx_country": cat.FX_COUNTRY,
+        "fx": {}, "stocks": {}, "indicators": {}, "news": d["news"][:300],
+        "status": d["status"],
+        "_engine": {"fx_hist_time": d.get("fx_hist_time", 0)},
+    }
+    for k, v in d["fx"].items():
+        out["fx"][k] = {"series": rnd(v.get("series", [])), "src": v.get("src", ""),
+                        "live": v.get("live"), "live_prev": v.get("live_prev"), "live_time": v.get("live_time")}
+    for sid, cc, name, ysym, _ in cat.INDICES:
+        v = d["stocks"].get(sid)
+        meta = {"country": cc, "name": name, "symbol": ysym}
+        if v:
+            meta.update(series=rnd(v.get("series", [])), src=v.get("src", ""))
+        out["stocks"][sid] = meta
+    for ind in cat.INDICATORS:
+        v = d["ind"].get(ind["id"])
+        meta = {k: ind[k] for k in ("country", "name", "unit", "freq", "important", "decimals")}
+        meta["sources_planned"] = [s["type"] for s in ind["sources"]]
+        if v:
+            meta.update(series=rnd(v.get("series", [])), src=v.get("src", ""), src_id=v.get("src_id"),
+                        fetched=v.get("fetched", 0), fallback_used=v.get("fallback_used", False))
+        out["indicators"][ind["id"]] = meta
+    return out
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--seed", default="")
+    ap.add_argument("--out", default=os.path.join(ROOT, "site", "data", "data.json"))
+    a = ap.parse_args()
+    os.makedirs(os.path.dirname(a.out), exist_ok=True)
+    tmp = os.path.join(os.path.dirname(a.out), "_engine_cache.json")
+    seed = load_seed(a.seed)
+    if seed:
+        with open(tmp, "w", encoding="utf-8") as fh:
+            json.dump(seed_to_engine(seed), fh)
+    eng = Engine(path=tmp)
+    t0 = time.time()
+    eng.refresh(progress=lambda x, n: print(f"{x}/{n}", end="\r", file=sys.stderr))
+    print(f"\nfetched in {time.time() - t0:.0f}s", file=sys.stderr)
+    out = build(eng)
+    with open(a.out, "w", encoding="utf-8") as fh:
+        json.dump(out, fh, ensure_ascii=False, separators=(",", ":"))
+    os.remove(tmp)
+    ok = sum(1 for s in out["status"].values() if s["ok"])
+    print(f"status: {ok}/{len(out['status'])} OK, size {os.path.getsize(a.out) / 1e6:.2f} MB")
+    for n, s in sorted(out["status"].items()):
+        if not s["ok"]:
+            print(f"  NG {n}: {s['msg'][:200]}")
+    if not (out["fx"] or out["indicators"]):
+        sys.exit("no data at all")
+
+
+if __name__ == "__main__":
+    main()
