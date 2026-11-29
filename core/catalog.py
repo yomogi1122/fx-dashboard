@@ -38,7 +38,7 @@ NEWS_FEEDS = [
     # country, name, type, url
     ("US", "FRB(全リリース)", "rss", "https://www.federalreserve.gov/feeds/press_all.xml"),
     ("US", "FRB(金融政策)", "rss", "https://www.federalreserve.gov/feeds/press_monetary.xml"),
-    ("JP", "日本銀行", "rss", "https://www.boj.or.jp/en/rss/whatsnew.xml"),
+    ("JP", "日本銀行", "rss", "https://www.boj.or.jp/rss/whatsnew.xml||https://www.boj.or.jp/en/rss/whatsnew.xml"),  # 日本語版→だめなら英語版
     ("GB", "イングランド銀行", "rss", "https://www.bankofengland.co.uk/rss/news"),
     ("FR", "ECB(ユーロ圏)", "rss", "https://www.ecb.europa.eu/rss/press.html"),
     ("DE", "ドイツ連銀", "rss", "https://www.bundesbank.de/service/rss/en/633306/feed.rss"),

@@ -271,10 +271,18 @@ function newsTime(t) {
 }
 function newsItems(limit) {
   const q = ($("#news-q")?.value || "").toLowerCase(), kind = $("#news-kind")?.value || "";
-  return (S.data.news || []).filter((n) => inCountry(n.country) && (!kind || n.tier === kind) && (!q || n.title.toLowerCase().includes(q))).slice(0, limit);
+  return (S.data.news || []).filter((n) => inCountry(n.country) && (!kind || n.tier === kind) && (!q || `${n.title_ja || ""} ${n.title}`.toLowerCase().includes(q))).slice(0, limit);
 }
+const HAS_JA = /[\u3040-\u30ff\u3400-\u9fff]/;
 function newsHtml(items) {
-  return items.map((n) => `<div class="item"><div class="t">${newsTime(n.time)}</div><a class="title" href="${esc(n.link)}" target="_blank" rel="noopener">${esc(n.title)}</a><div class="by"><span class="cc">${esc(n.country)}</span> ${esc(n.source)} <span class="badge ${n.tier === "一次" ? "p1" : ""}">${esc(n.tier)}</span></div></div>`).join("") || '<div class="empty">該当するニュースがありません</div>';
+  return items.map((n) => {
+    const ja = n.title_ja || n.title;
+    const untranslated = !n.title_ja && !HAS_JA.test(n.title);
+    const orig = n.mt && n.title_ja && n.title_ja !== n.title ? `<div class="orig">原文: ${esc(n.title)}</div>` : "";
+    const mark = n.mt ? ' <span class="badge" title="機械翻訳です。正確な内容は原文(リンク先)で確認してください">機械翻訳</span>'
+      : untranslated ? ' <span class="badge stale" title="翻訳できなかったため原文のまま表示しています">原文のまま</span>' : "";
+    return `<div class="item"><div class="t">${newsTime(n.time)}</div><a class="title" href="${esc(n.link)}" target="_blank" rel="noopener">${esc(ja)}</a>${orig}<div class="by"><span class="cc">${esc(n.country)}</span> ${esc(n.source)} <span class="badge ${n.tier === "一次" ? "p1" : ""}">${esc(n.tier)}</span>${mark}</div></div>`;
+  }).join("") || '<div class="empty">該当するニュースがありません</div>';
 }
 function renderNews() { $("#news-list").innerHTML = newsHtml(newsItems(300)); }
 

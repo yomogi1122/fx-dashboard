@@ -150,6 +150,76 @@ def test_catalog_integrity():
     assert {i["country"] for i in cat.INDICATORS} == set(cat.COUNTRIES)
     assert {i[1] for i in cat.INDICES} == set(cat.COUNTRIES)
 
+def test_translate_helpers():
+    from core import translate as tr
+    assert tr.is_japanese("日本銀行が金融政策を決定") and tr.is_japanese("日銀 FOMC 声明")
+    assert not tr.is_japanese("Federal Reserve issues FOMC statement")
+    assert tr.is_japanese("---")
+    assert tr.parse_gtx_response([[["米連邦準備制度理事会は", "The Fed ", None], ["金利を据え置く", "holds rates", None]], None, "en"]) == "米連邦準備制度理事会は金利を据え置く"
+    ok = {"content": [{"type": "text", "text": '```json\n["あ", "い"]\n```'}]}
+    assert tr.parse_claude_response(ok, 2) == ["あ", "い"]
+    assert tr.parse_claude_response(ok, 3) is None                       # 要素数が合わない
+    assert tr.parse_claude_response({"content": [{"type": "text", "text": "不明"}]}, 1) is None
+
+def test_translate_backends():
+    from core import translate as tr
+    titles = ["Fed holds rates", "ECB press conference", "日本語の見出し"]
+    # Claude鍵あり: 日本語の見出しは送らない
+    sent = []
+    def post(req):
+        sent.append(json.loads(req.data)["messages"][0]["content"])
+        return {"content": [{"type": "text", "text": json.dumps(["FRB、金利据え置き", "ECB記者会見"], ensure_ascii=False)}]}
+    out, info = tr.translate_titles(titles, env={"ANTHROPIC_API_KEY": "k"}, claude_post=post)
+    assert out == {"Fed holds rates": "FRB、金利据え置き", "ECB press conference": "ECB記者会見"}
+    assert json.loads(sent[0]) == ["Fed holds rates", "ECB press conference"]
+    # 鍵なし: Google翻訳(偽)
+    out, info = tr.translate_titles(titles, env={}, gtx_get=lambda u: [[["訳:" + u.split("q=")[1][:3], "x", None]]])
+    assert len(out) == 2 and all(v.startswith("訳:") for v in out.values())
+    # Claudeが失敗(要素数不一致) → Googleで補完
+    bad = lambda req: {"content": [{"type": "text", "text": "[\"a\"]"}]}
+    out, info = tr.translate_titles(titles, env={"ANTHROPIC_API_KEY": "k"}, claude_post=bad,
+                                    gtx_get=lambda u: [[["補完", "x", None]]])
+    assert set(out.values()) == {"補完"}
+    # 全滅 → 空(原文のまま表示される)
+    def boom(u): raise OSError("blocked")
+    out, info = tr.translate_titles(titles, env={}, gtx_get=boom)
+    assert out == {}
+
+def test_engine_news_japanese():
+    calls = []
+    def fake_tr(titles):
+        calls.append(list(titles))
+        return {t: "訳:" + t for t in titles}, "ok"
+    class F(Fake):
+        def fetch_feed(self, u):
+            if "primary" in u: raise RuntimeError("404")
+            if "jp" in u:
+                return [{"title": "日本銀行 公表", "link": "http://j/1", "time": "2024-09-02T00:00:00+00:00"}]
+            return [{"title": "Fed holds", "link": "http://f/1", "time": "2024-09-01T00:00:00+00:00"}]
+    p = os.path.join(tempfile.mkdtemp(), "n.json")
+    e = Engine(path=p, fetchers=F(), translator=fake_tr)
+    e.f.fetch_feed  # noqa
+    cat_backup = list(cat.NEWS_FEEDS)
+    try:
+        cat.NEWS_FEEDS[:] = [("JP", "日銀", "rss", "http://primary||http://jp"), ("US", "FRB", "rss", "http://us")]
+        e.job_news()
+        news = {n["link"]: n for n in e.data["news"]}
+        assert news["http://j/1"]["title_ja"] == "日本銀行 公表" and not news["http://j/1"].get("mt")   # フォールバックURLで取得・翻訳不要
+        assert news["http://f/1"]["title_ja"] == "訳:Fed holds" and news["http://f/1"]["mt"] is True
+        assert calls == [["Fed holds"]]
+        e.job_news()                                  # 2回目: 前回の訳を再利用し、再翻訳しない
+        assert calls == [["Fed holds"]]
+        assert {n["link"]: n for n in e.data["news"]}["http://f/1"]["title_ja"] == "訳:Fed holds"
+        assert e.data["status"]["ニュース翻訳"]["ok"] is True
+    finally:
+        cat.NEWS_FEEDS[:] = cat_backup
+
+def test_engine_translation_failure_keeps_original():
+    e = Engine(path=os.path.join(tempfile.mkdtemp(), "m.json"), fetchers=Fake(), translator=lambda ts: ({}, "全滅"))
+    e.job_news()
+    assert e.data["news"] and all("title_ja" not in n for n in e.data["news"] if n["title"].startswith("T "))
+    assert e.data["status"]["ニュース翻訳"]["ok"] is False
+
 if __name__ == "__main__":
     fails = 0
     for n, f in list(globals().items()):

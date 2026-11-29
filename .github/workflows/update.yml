@@ -28,6 +28,9 @@ jobs:
       - name: テスト
         run: python -I tests/test_core.py
       - name: 各国の一次情報からデータ取得
+        env:
+          # 任意。設定するとニュース見出しの翻訳に Claude API を使用(未設定ならGoogle翻訳の無料枠)
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
         run: |
           python scripts/build_data.py \
             --seed "https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}/data/data.json"

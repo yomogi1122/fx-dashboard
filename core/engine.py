@@ -14,6 +14,7 @@ JST = timezone(timedelta(hours=9))
 from . import analysis as an
 from . import catalog as cat
 from . import sources as src
+from . import translate as tr
 
 TTL_IND = 3 * 3600      # 経済指標は月次/四半期なので3時間キャッシュ
 TTL_FXHIST = 6 * 3600   # ECBの長期履歴は6時間キャッシュ
@@ -34,9 +35,11 @@ def data_dir() -> str:
 
 
 class Engine:
-    def __init__(self, path: str | None = None, fetchers=None):
+    def __init__(self, path: str | None = None, fetchers=None, translator=None):
         self.path = path or os.path.join(data_dir(), "cache.json")
         self.f = fetchers or src          # テスト時に差し替え
+        # 本番(fetchers未指定)のみ実際に翻訳する。テストでは外部通信しない
+        self.translate = translator or (tr.translate_titles if fetchers is None else (lambda titles: ({}, "翻訳なし")))
         self.lock = threading.Lock()
         self.data = {"fx": {}, "stocks": {}, "ind": {}, "news": [], "status": {},
                      "updated": None, "fx_hist_time": 0}
@@ -212,7 +215,15 @@ class Engine:
         def one(country, name, kind, url, tier):
             try:
                 if kind == "rss":
-                    rows = self._retry(lambda: self.f.fetch_feed(url))
+                    rows, last = None, None
+                    for u in url.split("||"):          # 「||」区切りは先頭から順に試す(日本語版→英語版など)
+                        try:
+                            rows = self._retry(lambda u=u: self.f.fetch_feed(u))
+                            break
+                        except Exception as e:  # noqa: BLE001
+                            last = e
+                    if rows is None:
+                        raise last
                 else:
                     u, must = url.split("|")
                     rows = self._retry(lambda: self.f.fetch_html_links(u, must))
@@ -237,8 +248,39 @@ class Engine:
                 seen.add(k)
                 uniq.append(it)
         if uniq:
+            uniq = uniq[:400]
+            self._attach_japanese(uniq)
             with self.lock:
-                self.data["news"] = uniq[:400]
+                self.data["news"] = uniq
+
+    def _attach_japanese(self, items):
+        """見出しに日本語訳(title_ja)を付ける。日本語の見出しはそのまま、翻訳済みは前回分を再利用し、
+        新着のみ翻訳する。mt=True は機械翻訳(原文は title に残す)。"""
+        with self.lock:
+            old = {(n.get("link") or n["title"]): n for n in self.data.get("news", []) if n.get("title")}
+        need = []
+        for it in items:
+            if tr.is_japanese(it["title"]):
+                it["title_ja"] = it["title"]
+                continue
+            o = old.get(it["link"] or it["title"])
+            if o and o.get("title") == it["title"] and o.get("title_ja"):
+                it["title_ja"], it["mt"] = o["title_ja"], o.get("mt", True)
+            else:
+                need.append(it)
+        if not need:
+            self._status("ニュース翻訳", True, "新規の翻訳なし")
+            return
+        try:
+            done, info = self.translate([it["title"] for it in need])
+        except Exception as e:  # noqa: BLE001
+            self._status("ニュース翻訳", False, repr(e))
+            return
+        for it in need:
+            ja = done.get(it["title"])
+            if ja:
+                it["title_ja"], it["mt"] = ja, True
+        self._status("ニュース翻訳", bool(done), f"{info} / 未翻訳 {sum(1 for it in need if not it.get('title_ja'))}件")
 
     # ------------------------------------------------------------ 全体
     def refresh(self, force=False, progress=None):
