@@ -1,7 +1,7 @@
 /* FX・経済指標ダッシュボード — フロントエンド(依存ライブラリなし) */
 "use strict";
 
-const REFRESH_MS = 30 * 60 * 1000;
+const REFRESH_MS = 60 * 1000;   // 1分ごとに data.json を確認(サーバー側の更新は約5分ごと)
 const DATA_URL = "data/data.json";
 const CODES = ["JP", "US", "GB", "FR", "DE", "AU", "CN"];
 const EU_MEMBERS = ["FR", "DE"];
@@ -346,17 +346,19 @@ function renderCountries() {
   $("#countries").querySelectorAll("button").forEach((b) => b.addEventListener("click", () => { S.country = b.dataset.c; renderCountries(); render(); }));
 }
 
-async function load() {
+async function load(force = false) {
   try {
     const r = await fetch(`${DATA_URL}?t=${Date.now()}`, { cache: "no-store" });
     if (!r.ok) throw new Error("HTTP " + r.status);
-    S.data = await r.json();
+    const js = await r.json();
+    const unchanged = !force && S.data && S.data.generated === js.generated;  // 中身が同じなら再描画しない(操作中の表示を乱さない)
+    S.data = js;
     $("#notice").hidden = true;
     const g = new Date(S.data.generated);
     const ageMin = (Date.now() - g) / 60000;
     $("#updated").innerHTML = `データ取得: <b>${g.toLocaleString("ja-JP", { timeZone: "Asia/Tokyo", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" })}</b>`;
     if (ageMin > 120) { $("#notice").hidden = false; $("#notice").textContent = `データが ${Math.round(ageMin / 60)} 時間更新されていません。GitHub の Actions(自動取得)が停止している可能性があります。`; }
-    renderCountries(); render();
+    if (!unchanged) { renderCountries(); render(); }
   } catch (e) {
     $("#notice").hidden = false;
     $("#notice").textContent = "データを読み込めませんでした(" + e.message + ")。初回はデータの準備に数分かかります。しばらくして再読み込みしてください。";
@@ -386,7 +388,7 @@ function initTheme() {
 document.addEventListener("DOMContentLoaded", () => {
   initTheme();
   document.querySelectorAll("#tabs button").forEach((b) => b.addEventListener("click", () => setTab(b.dataset.tab)));
-  $("#reload").addEventListener("click", load);
+  $("#reload").addEventListener("click", () => load(true));
   $("#imp-only").addEventListener("change", (e) => { S.impOnly = e.target.checked; render(); });
   $("#news-q").addEventListener("input", renderNews);
   $("#news-kind").addEventListener("change", renderNews);

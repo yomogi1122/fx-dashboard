@@ -1,4 +1,4 @@
-"""GitHub Actions から30分ごとに実行。各国の一次情報を取得し site/data/data.json を作る。
+"""GitHub Actions から約5分ごとに実行。各国の一次情報を取得し site/data/data.json を作る。
 
 python scripts/build_data.py [--seed 前回のdata.jsonのURLかパス] [--out site/data/data.json]
 前回分を種(キャッシュ)として読み込むので、ある取得元が一時的に落ちても前回値で表示が続きます。
