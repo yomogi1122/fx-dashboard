@@ -9,7 +9,7 @@ const EU_MEMBERS = ["FR", "DE"];
 const S = {
   data: null, tab: "overview", country: "ALL", impOnly: false,
   sel: { fx: "USD/JPY", stocks: "N225", cm: "GOLD", ind: "US_CPI", bonds: "US", diff: "US", curve: "US" },
-  range: { fx: "1d", cm: "1d", stocks: 2, ind: 2 },
+  range: { fx: "1d", cm: "1d", stocks: "1d", ind: 2 },
   nextAt: Date.now() + REFRESH_MS, hiddenAt: null,
 };
 
@@ -244,7 +244,7 @@ function detailPanel(box, key, cfg) {
   const yrs = cfg.allow10 ? S.range[key] : 2;
   const sm = summarize(cfg.series);
   const vis = cutYears(cfg.series, yrs);
-  const rangeBtns = `<span class="seg"><button data-r="2" class="${yrs === 2 ? "on" : ""}">過去2年</button><button data-r="10" class="${yrs === 10 ? "on" : ""}" ${cfg.allow10 ? "" : 'disabled title="10年表示は重要指標・為替・株価のみ"'}>過去10年</button></span>`;
+  const rangeBtns = `<span class="seg"><button data-r="2" class="${yrs === 2 ? "on" : ""}">過去2年</button><button data-r="10" class="${yrs === 10 ? "on" : ""}" ${cfg.allow10 ? "" : 'disabled title="10年表示は重要指標のみ"'}>過去10年</button></span>`;
   let h = `<h2><span>${esc(cfg.title)}</span><span>${pngBtn("chart-" + key, cfg.title)} ${rangeBtns}</span></h2>`;
   if (!sm) { box.innerHTML = h + '<div class="empty">データを取得できていません(データ取得状況タブを参照)</div>'; return; }
   const first = vis.length ? vis[0][1] : null;
@@ -296,9 +296,18 @@ function renderFx() {
 function periodRanges(intra, daily, d) {
   intra = intra || []; daily = daily || [];
   const lastT = intra.length ? Date.parse(intra[intra.length - 1][0]) : 0, ysrc = "二次(Yahoo)";
+  let day = intra.filter((p) => Date.parse(p[0]) > lastT - 864e5);
+  if (d.session) {   // 株価指数: 3時間以上の空き(取引時間外)より後=最新の取引セッションだけ
+    let i = day.length - 1;
+    while (i > 0 && Date.parse(day[i][0]) - Date.parse(day[i - 1][0]) < 3 * 36e5) i--;
+    day = day.slice(i);
+  }
   return [
-    { k: "1d", label: "当日", sub: "直近24時間・15分足", freq: "I", src: ysrc, series: intra.filter((p) => Date.parse(p[0]) > lastT - 864e5),
-      note: "Yahoo Finance の15分足(参考)。最新の足から24時間分・時刻は日本時間" },
+    d.session
+      ? { k: "1d", label: "当日", sub: "最新の取引日・15分足", freq: "I", src: ysrc, series: day,
+        note: "Yahoo Finance の15分足(参考)。最新の取引日の値動き・時刻は日本時間" }
+      : { k: "1d", label: "当日", sub: "直近24時間・15分足", freq: "I", src: ysrc, series: day,
+        note: "Yahoo Finance の15分足(参考)。最新の足から24時間分・時刻は日本時間" },
     { k: "1w", label: "1週間", sub: "直近5営業日・15分足", freq: "I", src: ysrc, series: intra,
       note: "Yahoo Finance の15分足(参考)。土日など取引のない時間は詰めて表示・時刻は日本時間" },
     { k: "1m", label: "1カ月", sub: d.sub, freq: "D", src: d.src, series: cutMonths(daily, 1), note: d.note },
@@ -357,11 +366,12 @@ function renderStocks() {
       const pct = sm.prev ? (sm.change / sm.prev) * 100 : null, lv = stockLevels(e.series);
       return `<tr class="click ${S.sel.stocks === k ? "sel" : ""}" data-k="${k}"><td><b>${esc(e.name)}</b></td><td>${cname(e.country)}</td><td class="n"><b>${fmt(sm.value)}</b></td><td class="n">${chg(pct, 2, "%")}</td><td class="n">${fmt(lv.prevClose)}</td><td class="n">${fmt(lv.weekClose)}</td><td class="n">${fmt(lv.monthClose)}</td></tr>`;
     }).join("")
-  }</tbody></table><p class="src">株価指数は取引所に無料の公式APIがないため Yahoo Finance(取得できない場合 Stooq)の日次終値です。前日終値=直前の営業日、前週終値=前週最後の営業日、前月終値=前月最後の営業日の終値です。</p>`;
+  }</tbody></table><p class="src">株価指数は取引所に無料の公式APIがないため Yahoo Finance(取得できない場合 Stooq)の日次終値です。前日終値=直前の営業日、前週終値=前週最後の営業日、前月終値=前月最後の営業日の終値です。チャートの「当日・1週間」は Yahoo Finance の15分足、「1カ月・1年」は日次終値です。</p>`;
   bindRows("#st-table", "stocks", renderStocks);
   if (!ids.includes(S.sel.stocks) && ids.length) S.sel.stocks = ids[0];
   const e = S.data.stocks[S.sel.stocks] || {};
-  detailPanel($("#st-detail"), "stocks", { title: `${e.name || ""}(日次終値)`, series: e.series || [], dec: 2, unit: "", freq: "D", allow10: true, src: e.src });
+  detailPanel($("#st-detail"), "stocks", { title: e.name || "", dec: 2, unit: "",
+    ranges: periodRanges(e.intra, e.series, { sub: "日次終値", src: e.src, session: true, note: "取引所に無料の公式APIがないため Yahoo Finance(取得できない場合 Stooq)の日次終値" }) });
 }
 
 // ---- 本日の経済指標(Forex Factory・重要度 高/中のみ)。「すべて」表示の一番上に出す

@@ -165,6 +165,7 @@ def test_engine_fallback_and_status():
     assert set(d["commodities"]) == {"GOLD", "SILVER", "WTI", "NGAS", "BTC"}
     assert d["stocks"]["N225"]["src"].startswith("二次(Yahoo)")
     assert d["stocks"]["FTSE"]["src"].startswith("二次(Stooq)")      # Yahoo失敗→Stooq
+    assert d["stocks"]["N225"]["intra"][-1] == ["2026-11-30T00:15Z", 149.6]   # 15分足
     assert "US_UNEMP" not in d["ind"]                                  # BLS・DBnomicsとも失敗→未取得
     assert d["ind"]["GB_RATE"]["src"].startswith("一次(BIS")           # BoE失敗→BIS
     assert d["ind"]["FR_UNEMP"]["src"].startswith("一次")              # Eurostat

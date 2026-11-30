@@ -68,7 +68,7 @@ def seed_to_engine(js: dict) -> dict:
                         "intra": v.get("intra") or []}
     for k, v in js.get("stocks", {}).items():
         eng["stocks"][k] = {"series": v.get("series", []), "src": v.get("src", ""),
-                            "country": v.get("country"), "name": v.get("name")}
+                            "country": v.get("country"), "name": v.get("name"), "intra": v.get("intra") or []}
     for k, v in js.get("indicators", {}).items():
         eng["ind"][k] = {"series": v.get("series", []), "src": v.get("src", ""), "src_id": v.get("src_id"),
                          "fetched": v.get("fetched", 0), "fallback_used": v.get("fallback_used", False),
@@ -103,7 +103,7 @@ def build(engine: Engine) -> dict:
         v = d["stocks"].get(sid)
         meta = {"country": cc, "name": name, "symbol": ysym}
         if v:
-            meta.update(series=rnd(v.get("series", [])), src=v.get("src", ""))
+            meta.update(series=rnd(v.get("series", [])), src=v.get("src", ""), intra=rnd(v.get("intra") or [], 7))
         out["stocks"][sid] = meta
     for ind in cat.INDICATORS:
         v = d["ind"].get(ind["id"])

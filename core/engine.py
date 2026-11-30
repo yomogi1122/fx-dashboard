@@ -136,6 +136,16 @@ class Engine:
     def job_stock(self, item):
         sid, cc, name, ysym, ssym = item
         series, tag = None, None
+        # 当日・1週間チャート用の15分足(Yahoo・直近5営業日)。失敗時は前回分を残す
+        intra = (self.data["stocks"].get(sid) or {}).get("intra") or []
+        try:
+            intra = self._retry(lambda: self.f.fetch_yahoo_intraday(ysym, "5d", "15m"), 2)
+            self._status(f"株価:{name} 15分足", True, f"Yahoo {len(intra)}本")
+        except Exception as e:  # noqa: BLE001
+            self._status(f"株価:{name} 15分足", False, repr(e))
+        if intra:
+            with self.lock:
+                self.data["stocks"].setdefault(sid, {"series": [], "src": "", "country": cc, "name": name})["intra"] = intra
         try:
             series, _ = self._retry(lambda: self.f.fetch_yahoo(ysym, "10y"))
             tag = "yahoo"
@@ -148,7 +158,7 @@ class Engine:
                 return
         series = an.cut_years(series, KEEP_YEARS)
         with self.lock:
-            self.data["stocks"][sid] = {"series": series, "src": TIER[tag], "country": cc, "name": name}
+            self.data["stocks"][sid] = {"series": series, "src": TIER[tag], "country": cc, "name": name, "intra": intra}
         self._status(f"株価:{name}", True, TIER[tag])
 
     def _fetch_source(self, s):
