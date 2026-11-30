@@ -8,8 +8,8 @@ const EU_MEMBERS = ["FR", "DE"];
 
 const S = {
   data: null, tab: "overview", country: "ALL", impOnly: false,
-  sel: { fx: "USD/JPY", stocks: "N225", ind: "US_CPI", bonds: "US", diff: "US", curve: "US" },
-  range: { fx: "1d", stocks: 2, ind: 2 },
+  sel: { fx: "USD/JPY", stocks: "N225", cm: "GOLD", ind: "US_CPI", bonds: "US", diff: "US", curve: "US" },
+  range: { fx: "1d", cm: "1d", stocks: 2, ind: 2 },
   nextAt: Date.now() + REFRESH_MS, hiddenAt: null,
 };
 
@@ -287,17 +287,45 @@ function renderFx() {
   $("#fx-table").querySelectorAll(".star-btn").forEach((b) => b.addEventListener("click", (ev) => { ev.stopPropagation(); wl.toggle(b.dataset.wl); renderFx(); }));
   $("#fx-alerts").innerHTML = alertsCardHtml(); bindAlerts();
   if (!rows.find((r) => r.p === S.sel.fx) && rows.length) S.sel.fx = rows[0].p;
-  const e = S.data.fx[S.sel.fx] || {}, ser = e.series || [], intra = e.intra || [];
-  const lastT = intra.length ? Date.parse(intra[intra.length - 1][0]) : 0;
-  const ysrc = "二次(Yahoo)", ecb = e.src || "一次(ECB)";
-  detailPanel($("#fx-detail"), "fx", { title: pairName(S.sel.fx), dec: fxDec(S.sel.fx), unit: "", ranges: [
+  const e = S.data.fx[S.sel.fx] || {};
+  detailPanel($("#fx-detail"), "fx", { title: pairName(S.sel.fx), dec: fxDec(S.sel.fx), unit: "",
+    ranges: periodRanges(e.intra, e.series, { sub: "ECB日次参照レート", src: e.src || "一次(ECB)", note: "クロス円はユーロ基準レートから算出" }) });
+}
+
+// 当日・1週間(Yahoo 15分足)/1カ月・1年(日足)の期間ボタン定義。為替・コモディティ共通
+function periodRanges(intra, daily, d) {
+  intra = intra || []; daily = daily || [];
+  const lastT = intra.length ? Date.parse(intra[intra.length - 1][0]) : 0, ysrc = "二次(Yahoo)";
+  return [
     { k: "1d", label: "当日", sub: "直近24時間・15分足", freq: "I", src: ysrc, series: intra.filter((p) => Date.parse(p[0]) > lastT - 864e5),
       note: "Yahoo Finance の15分足(参考)。最新の足から24時間分・時刻は日本時間" },
     { k: "1w", label: "1週間", sub: "直近5営業日・15分足", freq: "I", src: ysrc, series: intra,
       note: "Yahoo Finance の15分足(参考)。土日など取引のない時間は詰めて表示・時刻は日本時間" },
-    { k: "1m", label: "1カ月", sub: "ECB日次参照レート", freq: "D", src: ecb, series: cutMonths(ser, 1), note: "クロス円はユーロ基準レートから算出" },
-    { k: "1y", label: "1年", sub: "ECB日次参照レート", freq: "D", src: ecb, series: cutYears(ser, 1), note: "クロス円はユーロ基準レートから算出" },
-  ] });
+    { k: "1m", label: "1カ月", sub: d.sub, freq: "D", src: d.src, series: cutMonths(daily, 1), note: d.note },
+    { k: "1y", label: "1年", sub: d.sub, freq: "D", src: d.src, series: cutYears(daily, 1), note: d.note },
+  ];
+}
+
+/* ------------------------------------------------------------ コモディティ(+BTC) */
+function cmRows() {
+  return (S.data.commodity_ids || []).filter((k) => S.data.commodities[k]).map((k) => {
+    const e = S.data.commodities[k], last = e.live, prev = e.live_prev;
+    return { k, e, dec: e.dec ?? 2, last, d: last != null && prev ? last - prev : null, pct: last != null && prev ? (last / prev - 1) * 100 : null };
+  });
+}
+
+function renderCommodities() {
+  const rows = cmRows();
+  $("#cm-table").innerHTML = rows.length ? `<table><thead><tr><th>銘柄</th><th class="n">現在値</th><th class="n">前日比</th><th class="n">当日高値</th><th class="n">当日安値</th><th class="n">前日終値</th><th class="n">前週終値</th></tr></thead><tbody>${
+    rows.map((r) => `<tr class="click ${S.sel.cm === r.k ? "sel" : ""}" data-k="${r.k}"><td><b>${esc(r.e.name)}</b><br><small class="muted">${esc(r.e.unit || "")}</small></td><td class="n"><b>${fmt(r.last, r.dec)}</b></td><td class="n">${chg(r.d, r.dec)}<br><small>${r.pct != null ? fmt(r.pct, 2, true) + "%" : ""}</small></td>${["day_high", "day_low", "prev_close", "prev_week_close"].map((k) => `<td class="n">${fmt(r.e.levels?.[k], r.dec)}</td>`).join("")}</tr>`).join("")
+  }</tbody></table><p class="src">Yahoo Finance(参考・二次)。ゴールド・シルバー・WTI・天然ガスは米国の先物(期近)、ビットコインは対米ドルの値です。現在値は日中値で約5分ごとに更新。当日=最新の取引日、前週終値=前週最後の取引日の終値。ビットコインはコモディティではありませんが、ここにまとめて表示しています。</p>`
+    : '<div class="empty">データを取得できていません(データ取得状況タブを参照)</div>';
+  bindRows("#cm-table", "cm", renderCommodities);
+  if (!rows.find((r) => r.k === S.sel.cm) && rows.length) S.sel.cm = rows[0].k;
+  const e = S.data.commodities[S.sel.cm];
+  if (!e) { $("#cm-detail").innerHTML = ""; return; }
+  detailPanel($("#cm-detail"), "cm", { title: e.name, dec: e.dec ?? 2, unit: e.unit || "",
+    ranges: periodRanges(e.intra, e.series, { sub: "日足終値", src: e.src || "二次(Yahoo)", note: "Yahoo Finance の日足終値(参考)" }) });
 }
 
 // 系列(日付昇順 [日付, 値])から、前日・前週・前月の終値と1年前の値を求める
@@ -541,7 +569,7 @@ function bindRows(sel, key, rerender) {
 }
 
 /* ------------------------------------------------------------ 全体 */
-const RENDER = { overview: renderOverview, fx: renderFx, stocks: renderStocks, ind: renderInd, bonds: renderBonds, markets: renderMarkets, cb: renderMeetings, news: renderNews, status: renderStatus };
+const RENDER = { overview: renderOverview, fx: renderFx, stocks: renderStocks, cm: renderCommodities, ind: renderInd, bonds: renderBonds, markets: renderMarkets, cb: renderMeetings, news: renderNews, status: renderStatus };
 function render() {
   if (!S.data) return;
   charts.clear();
@@ -558,8 +586,8 @@ function render() {
   }
 }
 function normalize(js) {
-  for (const k of ["fx", "stocks", "indicators", "bonds", "curves", "cot", "markets", "status"]) if (!js[k] || typeof js[k] !== "object") js[k] = {};
-  for (const k of ["news", "meetings", "fx_pairs"]) if (!Array.isArray(js[k])) js[k] = [];
+  for (const k of ["fx", "stocks", "commodities", "indicators", "bonds", "curves", "cot", "markets", "status"]) if (!js[k] || typeof js[k] !== "object") js[k] = {};
+  for (const k of ["news", "meetings", "fx_pairs", "commodity_ids"]) if (!Array.isArray(js[k])) js[k] = [];
   if (!js.calendar || typeof js.calendar !== "object" || Array.isArray(js.calendar)) js.calendar = null;
   if (!js.countries || typeof js.countries !== "object") js.countries = {};
   if (!js.fx_country || typeof js.fx_country !== "object") js.fx_country = {};

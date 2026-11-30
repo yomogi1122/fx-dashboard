@@ -60,7 +60,7 @@ def load_seed(seed: str):
 def seed_to_engine(js: dict) -> dict:
     """公開済み data.json を Engine のキャッシュ形式に戻す"""
     raw = js.get("_engine") or {}
-    eng = {"fx": {}, "stocks": {}, "ind": {}, "bonds": {}, "bond_live": {}, "curves": js.get("curves", {}), "cot": js.get("cot", {}), "markets": js.get("markets", {}), "news": js.get("news", []), "calendar": js.get("calendar"),
+    eng = {"fx": {}, "stocks": {}, "ind": {}, "bonds": {}, "bond_live": {}, "curves": js.get("curves", {}), "cot": js.get("cot", {}), "markets": js.get("markets", {}), "commodities": js.get("commodities", {}), "news": js.get("news", []), "calendar": js.get("calendar"),
            "status": {}, "fx_hist_time": raw.get("fx_hist_time", 0)}
     for k, v in js.get("fx", {}).items():
         eng["fx"][k] = {"series": v.get("series", []), "src": v.get("src", ""), "live": v.get("live"),
@@ -115,6 +115,12 @@ def build(engine: Engine) -> dict:
         out["indicators"][ind["id"]] = meta
     for mid, m in d.get("markets", {}).items():
         out["markets"][mid] = {**m, "series": rnd(m.get("series", []), 6)}
+    out["commodity_ids"] = [c[0] for c in cat.COMMODITIES]
+    out["commodities"] = {}
+    for cid, *_ in cat.COMMODITIES:
+        m = d.get("commodities", {}).get(cid)
+        if m:
+            out["commodities"][cid] = {**m, "series": rnd(m.get("series", []), 7), "intra": rnd(m.get("intra") or [], 7)}
     for cc, name, _ in cat.BONDS:
         v = d["bonds"].get(cc)
         meta = {"country": cc, "name": name}

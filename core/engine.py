@@ -49,7 +49,7 @@ class Engine:
         # 本番(fetchers未指定)のみ実際に翻訳する。テストでは外部通信しない
         self.translate = translator or (tr.translate_titles if fetchers is None else (lambda titles: ({}, "翻訳なし")))
         self.lock = threading.Lock()
-        self.data = {"fx": {}, "stocks": {}, "ind": {}, "bonds": {}, "bond_live": {}, "curves": {}, "cot": {}, "markets": {}, "news": [], "status": {}, "calendar": None,
+        self.data = {"fx": {}, "stocks": {}, "ind": {}, "bonds": {}, "bond_live": {}, "curves": {}, "cot": {}, "markets": {}, "commodities": {}, "news": [], "status": {}, "calendar": None,
                      "updated": None, "fx_hist_time": 0}
         self._load()
 
@@ -346,6 +346,34 @@ class Engine:
         except Exception as e:  # noqa: BLE001
             self._status(f"市場:{name}", False, repr(e))
 
+    def job_commodity(self, item):
+        """コモディティ(+BTC)(Yahoo・二次)。為替と同じく 現在値・当日高安・前日/前週終値・日足1年・15分足5日"""
+        cid, name, sym, dec, unit = item
+        ent = dict(self.data.setdefault("commodities", {}).get(cid) or {})
+        ent.update(name=name, sym=sym, dec=dec, unit=unit, src="二次(Yahoo)")
+        try:
+            bars, meta = self._retry(lambda: self.f.fetch_yahoo_ohlc(sym, "1y"), 2)
+            live = meta.get("regularMarketPrice")
+            ent["live"] = live if live is not None else bars[-1]["c"]
+            ent["live_prev"] = an.live_prev(bars, meta)
+            ent["live_time"] = meta.get("regularMarketTime")
+            ent["levels"] = an.fx_levels(bars, ent["live"])
+            ent["series"] = [[b["date"], b["c"]] for b in bars]
+            self._status(f"コモディティ:{name}", True, f"Yahoo {sym}")
+        except Exception as e:  # noqa: BLE001
+            if time.time() - (ent.get("live_time") or 0) > 7200:   # 古い値を「現在値」として出し続けない
+                for k in ("live", "live_prev", "live_time", "levels"):
+                    ent.pop(k, None)
+            self._status(f"コモディティ:{name}", False, repr(e))
+        try:
+            ent["intra"] = self._retry(lambda: self.f.fetch_yahoo_intraday(sym, "5d", "15m"), 2)
+            self._status(f"コモディティ:{name} 15分足", True, f"Yahoo {len(ent['intra'])}本")
+        except Exception as e:  # noqa: BLE001
+            self._status(f"コモディティ:{name} 15分足", False, repr(e))
+        if ent.get("series") or ent.get("live"):
+            with self.lock:
+                self.data["commodities"][cid] = ent
+
     def job_news(self):
         items = []
 
@@ -495,6 +523,7 @@ class Engine:
         jobs += [(f"bond:{b[0]}", lambda b=b: (self.job_bond(b, force), self.job_bond_live(b))) for b in cat.BONDS]
         jobs += [("curves", lambda: self.job_curves(force)), ("cot", lambda: self.job_cot(force))]
         jobs += [(f"market:{m[0]}", lambda m=m: self.job_market(m)) for m in cat.MARKETS]
+        jobs += [(f"commodity:{c[0]}", lambda c=c: self.job_commodity(c)) for c in cat.COMMODITIES]
         jobs += [(f"ind:{i['id']}", lambda i=i: self.job_indicator(i, force)) for i in cat.INDICATORS]
         done = 0
         with ThreadPoolExecutor(max_workers=8) as ex:

@@ -160,6 +160,9 @@ def test_engine_fallback_and_status():
     assert "USD/JPY" in d["fx"] and d["fx"]["USD/JPY"]["live"] == 150.0
     assert d["fx"]["USD/JPY"]["levels"]["prev_week_close"] == 148.0 and d["fx"]["USD/JPY"]["levels"]["prev_close"] == 149.0
     assert d["fx"]["USD/JPY"]["intra"][-1] == ["2026-11-30T00:15Z", 149.6]
+    g = d["commodities"]["BTC"]
+    assert g["live"] == 150.0 and g["levels"]["prev_close"] == 149.0 and len(g["series"]) == 3 and len(g["intra"]) == 2
+    assert set(d["commodities"]) == {"GOLD", "SILVER", "WTI", "NGAS", "BTC"}
     assert d["stocks"]["N225"]["src"].startswith("二次(Yahoo)")
     assert d["stocks"]["FTSE"]["src"].startswith("二次(Stooq)")      # Yahoo失敗→Stooq
     assert "US_UNEMP" not in d["ind"]                                  # BLS・DBnomicsとも失敗→未取得
