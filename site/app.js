@@ -9,7 +9,7 @@ const EU_MEMBERS = ["FR", "DE"];
 const S = {
   data: null, tab: "overview", country: "ALL", impOnly: false,
   sel: { fx: "USD/JPY", stocks: "N225", ind: "US_CPI", bonds: "US", diff: "US", curve: "US" },
-  range: { fx: 2, stocks: 2, ind: 2 },
+  range: { fx: "1d", stocks: 2, ind: 2 },
   nextAt: Date.now() + REFRESH_MS, hiddenAt: null,
 };
 
@@ -35,6 +35,19 @@ function cutYears(series, years) {
   const s = d.toISOString().slice(0, 10);
   return series.filter((p) => p[0] >= s);
 }
+function cutMonths(series, months) {
+  if (!series?.length) return [];
+  const d = new Date(); d.setMonth(d.getMonth() - months);
+  const s = d.toISOString().slice(0, 10);
+  return series.filter((p) => p[0] >= s);
+}
+const JST_OFF = 9 * 36e5;
+const pad2 = (n) => String(n).padStart(2, "0");
+// 日中足(UTCのISO時刻)を日本時間の "11/30 21:15" に
+function jstLabel(d) {
+  const t = new Date(Date.parse(d) + JST_OFF);
+  return `${t.getUTCMonth() + 1}/${t.getUTCDate()} ${pad2(t.getUTCHours())}:${pad2(t.getUTCMinutes())}`;
+}
 function summarize(series) {
   if (!series?.length) return null;
   const last = series[series.length - 1], prev = series.length > 1 ? series[series.length - 2] : null;
@@ -46,10 +59,11 @@ function summarize(series) {
 }
 function isStale(date, freq) {
   const days = (Date.now() - Date.parse(date)) / 864e5;
-  return days > ({ D: 14, M: 150, Q: 280, A: 560 }[freq] || 150);
+  return days > ({ I: 4, D: 14, M: 150, Q: 280, A: 560 }[freq] || 150);
 }
 const staleMark = (date, freq) => (isStale(date, freq) ? ' <span class="badge stale" title="最新値が古く、取得元で更新が止まっている可能性があります">古い</span>' : "");
 function periodLabel(d, freq) {
+  if (freq === "I") return jstLabel(d);
   if (freq === "Q") { const m = +d.slice(5, 7); return `${d.slice(0, 4)} Q${Math.floor((m - 1) / 3) + 1}`; }
   if (freq === "M") return d.slice(0, 7);
   if (freq === "A") return d.slice(0, 4) + "年";
@@ -111,7 +125,9 @@ function drawChart(el, series, opt) {
   let lo = Math.min(...vals), hi = Math.max(...vals);
   const pad = (hi - lo) * 0.08 || Math.abs(hi) * 0.02 || 1; lo -= pad; hi += pad;
   const t0 = Date.parse(data[0][0]), t1 = Date.parse(data[data.length - 1][0]);
-  const X = (d) => L + ((Date.parse(d) - t0) / (t1 - t0 || 1)) * (W - L - R);
+  // 日中足(freq "I")は足の順番で並べる(土日など取引のない時間を詰める)。それ以外は時間に比例
+  const byIdx = freq === "I", n = data.length;
+  const X = byIdx ? (d, i) => L + (i / (n - 1)) * (W - L - R) : (d) => L + ((Date.parse(d) - t0) / (t1 - t0 || 1)) * (W - L - R);
   const Y = (v) => T + (1 - (v - lo) / (hi - lo)) * (H - T - B);
   const ns = "http://www.w3.org/2000/svg";
   let s = `<svg xmlns="${ns}" viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(opt.title || "chart")}">`;
@@ -122,31 +138,56 @@ function drawChart(el, series, opt) {
     s += `<text class="axis" x="${L - 8}" y="${Y(v) + 4}" text-anchor="end">${fmt(v, Math.abs(hi) >= 1000 ? 0 : Math.abs(hi - lo) < 1 ? Math.max(dec, 2) : Math.min(dec, 2))}</text>`;
   }
   if (lo < 0 && hi > 0) s += `<line class="zero" x1="${L}" x2="${W - R}" y1="${Y(0)}" y2="${Y(0)}"/>`;
-  // x軸:年ごと(期間が短ければ四半期ごと)
-  const years = (t1 - t0) / 3.15e10;
-  const y0 = new Date(t0).getFullYear(), y1 = new Date(t1).getFullYear();
+  // x軸の目盛り: [x座標, ラベル]。日中足=日本時間の時刻/日付、1年以下=日付、それ以上=年・四半期
+  const maxN = Math.max(2, Math.floor((W - L) / 70)), span = t1 - t0, H1 = 36e5, D1 = 864e5;
+  const md = (d) => `${d.getUTCMonth() + 1}/${d.getUTCDate()}`;
   const ticks = [];
-  for (let y = y0; y <= y1 + 1; y++) for (const m of years <= 3 ? [0, 3, 6, 9] : [0]) {
-    const tt = Date.UTC(y, m, 1); if (tt >= t0 && tt <= t1) ticks.push(tt);
+  if (byIdx) {
+    const st = span <= 1.5 * D1 ? ([1, 2, 3, 4, 6, 12].find((h) => span / (h * H1) <= maxN) || 24) : 24;
+    let prev = null;
+    data.forEach((p, i) => {
+      const t = Date.parse(p[0]) + JST_OFF, k = Math.floor(t / (st * H1));
+      if (prev !== null && k !== prev) {
+        const d = new Date(k * st * H1);
+        ticks.push([X(p[0], i), d.getUTCHours() === 0 ? md(d) : `${pad2(d.getUTCHours())}:00`]);
+      }
+      prev = k;
+    });
+  } else if (span <= 400 * D1) {
+    const st = [1, 2, 7, 14, 30.4, 61, 91].find((n2) => span / (n2 * D1) <= maxN) || 91;
+    if (st >= 30) {   // 月初ごと
+      const a = new Date(t0), stepM = Math.round(st / 30.4);
+      for (let y = a.getUTCFullYear(), m = a.getUTCMonth() + 1; ; m += stepM) {
+        const tt = Date.UTC(y, m, 1); if (tt > t1) break;
+        const d = new Date(tt); ticks.push([X(new Date(tt).toISOString()), d.getUTCMonth() === 0 ? `${d.getUTCFullYear()}` : `${d.getUTCMonth() + 1}月`]);
+      }
+    } else {
+      for (let tt = Math.ceil(t0 / D1) * D1; tt <= t1; tt += st * D1) ticks.push([X(new Date(tt).toISOString()), md(new Date(tt))]);
+    }
+  } else {
+    const years = span / 3.15e10;
+    const y0 = new Date(t0).getFullYear(), y1 = new Date(t1).getFullYear();
+    for (let y = y0; y <= y1 + 1; y++) for (const m of years <= 3 ? [0, 3, 6, 9] : [0]) {
+      const tt = Date.UTC(y, m, 1), d = new Date(tt);
+      if (tt >= t0 && tt <= t1) ticks.push([X(d.toISOString()), m === 0 ? `${y}` : `${m + 1}月`]);
+    }
   }
-  const every = Math.max(1, Math.ceil(ticks.length / Math.max(2, Math.floor((W - L) / 70))));
-  ticks.forEach((tt, i) => {
+  const every = Math.max(1, Math.ceil(ticks.length / maxN));
+  ticks.forEach(([x, lbl], i) => {
     if (i % every) return;
-    const x = L + ((tt - t0) / (t1 - t0)) * (W - L - R), d = new Date(tt);
-    const lbl = d.getUTCMonth() === 0 ? `${d.getUTCFullYear()}` : `${d.getUTCMonth() + 1}月`;
     s += `<line class="gridl" x1="${x}" x2="${x}" y1="${H - B}" y2="${H - B + 4}"/><text class="axis" x="${x}" y="${H - 8}" text-anchor="middle">${lbl}</text>`;
   });
-  const pts = data.map((p) => `${X(p[0]).toFixed(1)},${Y(p[1]).toFixed(1)}`);
-  s += `<path d="M${pts[0]} L${pts.join(" L")} L${X(data[data.length - 1][0])},${H - B} L${L},${H - B} Z" fill="url(#g${opt.id})"/>`;
+  const xs = data.map((p, i) => X(p[0], i));
+  const pts = data.map((p, i) => `${xs[i].toFixed(1)},${Y(p[1]).toFixed(1)}`);
+  s += `<path d="M${pts[0]} L${pts.join(" L")} L${xs[n - 1]},${H - B} L${L},${H - B} Z" fill="url(#g${opt.id})"/>`;
   s += `<polyline points="${pts.join(" ")}" fill="none" stroke="var(--accent)" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>`;
-  const lx = X(data[data.length - 1][0]), ly = Y(vals[vals.length - 1]);
+  const lx = xs[n - 1], ly = Y(vals[vals.length - 1]);
   s += `<circle cx="${lx}" cy="${ly}" r="4" fill="var(--accent)" stroke="var(--surface)" stroke-width="2"/>`;
   s += `<line id="cx${opt.id}" class="zero" y1="${T}" y2="${H - B}" x1="-10" x2="-10" style="stroke-dasharray:none"/>`;
   s += `<circle id="cd${opt.id}" r="4.5" cx="-10" cy="-10" fill="var(--accent)" stroke="var(--surface)" stroke-width="2"/>`;
   s += `<rect x="${L}" y="${T}" width="${W - L - R}" height="${H - T - B}" fill="transparent" class="hit"/></svg>`;
   el.innerHTML = s;
   const svg = el.firstChild, hit = svg.querySelector(".hit"), cx = svg.getElementById("cx" + opt.id), cd = svg.getElementById("cd" + opt.id);
-  const xs = data.map((p) => X(p[0]));
   hit.addEventListener("pointermove", (e) => {
     const r = svg.getBoundingClientRect(), mx = ((e.clientX - r.left) / r.width) * W;
     let lo2 = 0, hi2 = xs.length - 1;
@@ -155,7 +196,7 @@ function drawChart(el, series, opt) {
     cx.setAttribute("x1", xs[i]); cx.setAttribute("x2", xs[i]);
     cd.setAttribute("cx", xs[i]); cd.setAttribute("cy", Y(data[i][1]));
     const pv = i > 0 ? data[i][1] - data[i - 1][1] : null;
-    showTip(e, `${periodLabel(data[i][0], freq)}<br><b>${fmt(data[i][1], dec)}</b> ${esc(unit)}${pv !== null && freq !== "D" ? `<br>前回比 ${chg(pv, dec)}` : ""}`);
+    showTip(e, `${periodLabel(data[i][0], freq)}<br><b>${fmt(data[i][1], dec)}</b> ${esc(unit)}${pv !== null && freq !== "D" && freq !== "I" ?`<br>前回比 ${chg(pv, dec)}` : ""}`);
   });
   hit.addEventListener("pointerleave", () => { hideTip(); cx.setAttribute("x1", -10); cx.setAttribute("x2", -10); cd.setAttribute("cx", -10); });
 }
@@ -175,8 +216,31 @@ new ResizeObserver(() => {
 }).observe(document.body);
 
 /* ------------------------------------------------------------ 詳細パネル */
+// 期間ボタンごとに系列・頻度・取得元が変わる詳細パネル(為替)
+// cfg: {title, dec, unit, ranges: [{k, label, sub, series, freq, src, note}]}
+function rangePanel(box, key, cfg) {
+  const r = cfg.ranges.find((x) => x.k === S.range[key]) || cfg.ranges[0];
+  const vis = r.series || [], title = `${cfg.title}(${r.sub})`;
+  const btns = `<span class="seg">${cfg.ranges.map((x) => `<button data-r="${x.k}" class="${x.k === r.k ? "on" : ""}">${esc(x.label)}</button>`).join("")}</span>`;
+  let h = `<h2><span>${esc(title)}</span><span>${pngBtn("chart-" + key, title)} ${btns}</span></h2>`;
+  if (vis.length) {
+    const last = vis[vis.length - 1], first = vis[0], vals = vis.map((p) => p[1]), d = last[1] - first[1];
+    h += `<div class="kpis">
+      <div>最新(${esc(periodLabel(last[0], r.freq))})${staleMark(last[0], r.freq)}<b>${fmt(last[1], cfg.dec)} <small>${esc(cfg.unit)}</small></b></div>
+      <div>期間内 高値 / 安値<b>${fmt(Math.max(...vals), cfg.dec)} / ${fmt(Math.min(...vals), cfg.dec)}</b></div>
+      <div>期間の変化<b>${chg(d, cfg.dec)} <small>${first[1] ? fmt((d / first[1]) * 100, 2, true) + "%" : ""}</small></b></div>
+      <div>期間<b><small>${esc(periodLabel(first[0], r.freq))} 〜 ${esc(periodLabel(last[0], r.freq))}</small></b></div></div>`;
+  }
+  h += `<div class="chart" id="chart-${key}"></div><div class="src" style="margin-top:6px">取得元: ${srcBadge(r.src)} ${r.note ? esc(r.note) : ""}</div>`;
+  box.innerHTML = h;
+  box.querySelectorAll(".seg button").forEach((b) => b.addEventListener("click", () => { S.range[key] = b.dataset.r; rangePanel(box, key, cfg); }));
+  mountChart($("#chart-" + key, box), vis, { dec: cfg.dec, unit: cfg.unit, freq: r.freq, id: key, title });
+  bindPng(box);
+}
+
 function detailPanel(box, key, cfg) {
   // cfg: {title, series, dec, unit, freq, allow10, src, note, histLabel}
+  if (cfg.ranges) return rangePanel(box, key, cfg);
   const yrs = cfg.allow10 ? S.range[key] : 2;
   const sm = summarize(cfg.series);
   const vis = cutYears(cfg.series, yrs);
@@ -218,13 +282,22 @@ function renderFx() {
   const rows = fxRows();
   $("#fx-table").innerHTML = `<table><thead><tr><th>通貨ペア</th><th class="n">現在値</th><th class="n">前日比</th><th class="n">当日高値</th><th class="n">当日安値</th><th class="n">前日終値</th><th class="n">前週終値</th></tr></thead><tbody>${
     rows.map((r) => `<tr class="click ${S.sel.fx === r.p ? "sel" : ""}" data-k="${r.p}"><td><button type="button" class="star-btn" data-wl="${r.p}" aria-label="${esc(r.p)} をウォッチリストに追加/解除" title="ウォッチリストに追加/解除">${wl.has(r.p) ? "★" : "☆"}</button> <b>${pairHtml(r.p)}</b></td><td class="n"><b>${fmt(r.last, r.dec)}</b></td><td class="n">${chg(r.d, r.dec)}<br><small>${r.pct != null ? fmt(r.pct, 2, true) + "%" : ""}</small></td>${["day_high", "day_low", "prev_close", "prev_week_close"].map((k) => `<td class="n">${fmt(r.e.levels?.[k], r.dec)}</td>`).join("")}</tr>`).join("")
-  }</tbody></table><p class="src">現在値・高値・安値・終値=Yahoo Finance の日足(参考・二次。現在値は日中値で約5分ごとに更新)。当日=最新の営業日、前週終値=前週最後の営業日の終値(土日・休場時は直近の営業日が「当日」)。下のチャートは欧州中央銀行(ECB)の日次参照レート(一次)で、クロス円はユーロ基準レートから算出。</p>`;
+  }</tbody></table><p class="src">現在値・高値・安値・終値=Yahoo Finance の日足(参考・二次。現在値は日中値で約5分ごとに更新)。当日=最新の営業日、前週終値=前週最後の営業日の終値(土日・休場時は直近の営業日が「当日」)。下のチャートの「当日・1週間」は Yahoo Finance の15分足(参考・二次)、「1カ月・1年」は欧州中央銀行(ECB)の日次参照レート(一次。クロス円はユーロ基準レートから算出)。</p>`;
   bindRows("#fx-table", "fx", renderFx);
   $("#fx-table").querySelectorAll(".star-btn").forEach((b) => b.addEventListener("click", (ev) => { ev.stopPropagation(); wl.toggle(b.dataset.wl); renderFx(); }));
   $("#fx-alerts").innerHTML = alertsCardHtml(); bindAlerts();
   if (!rows.find((r) => r.p === S.sel.fx) && rows.length) S.sel.fx = rows[0].p;
-  const e = S.data.fx[S.sel.fx] || {};
-  detailPanel($("#fx-detail"), "fx", { title: `${pairName(S.sel.fx)}(ECB日次参照レート)`, series: e.series || [], dec: fxDec(S.sel.fx), unit: "", freq: "D", allow10: true, src: e.src });
+  const e = S.data.fx[S.sel.fx] || {}, ser = e.series || [], intra = e.intra || [];
+  const lastT = intra.length ? Date.parse(intra[intra.length - 1][0]) : 0;
+  const ysrc = "二次(Yahoo)", ecb = e.src || "一次(ECB)";
+  detailPanel($("#fx-detail"), "fx", { title: pairName(S.sel.fx), dec: fxDec(S.sel.fx), unit: "", ranges: [
+    { k: "1d", label: "当日", sub: "直近24時間・15分足", freq: "I", src: ysrc, series: intra.filter((p) => Date.parse(p[0]) > lastT - 864e5),
+      note: "Yahoo Finance の15分足(参考)。最新の足から24時間分・時刻は日本時間" },
+    { k: "1w", label: "1週間", sub: "直近5営業日・15分足", freq: "I", src: ysrc, series: intra,
+      note: "Yahoo Finance の15分足(参考)。土日など取引のない時間は詰めて表示・時刻は日本時間" },
+    { k: "1m", label: "1カ月", sub: "ECB日次参照レート", freq: "D", src: ecb, series: cutMonths(ser, 1), note: "クロス円はユーロ基準レートから算出" },
+    { k: "1y", label: "1年", sub: "ECB日次参照レート", freq: "D", src: ecb, series: cutYears(ser, 1), note: "クロス円はユーロ基準レートから算出" },
+  ] });
 }
 
 // 系列(日付昇順 [日付, 値])から、前日・前週・前月の終値と1年前の値を求める

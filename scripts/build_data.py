@@ -64,7 +64,8 @@ def seed_to_engine(js: dict) -> dict:
            "status": {}, "fx_hist_time": raw.get("fx_hist_time", 0)}
     for k, v in js.get("fx", {}).items():
         eng["fx"][k] = {"series": v.get("series", []), "src": v.get("src", ""), "live": v.get("live"),
-                        "live_prev": v.get("live_prev"), "live_time": v.get("live_time"), "levels": v.get("levels")}
+                        "live_prev": v.get("live_prev"), "live_time": v.get("live_time"), "levels": v.get("levels"),
+                        "intra": v.get("intra") or []}
     for k, v in js.get("stocks", {}).items():
         eng["stocks"][k] = {"series": v.get("series", []), "src": v.get("src", ""),
                             "country": v.get("country"), "name": v.get("name")}
@@ -95,6 +96,7 @@ def build(engine: Engine) -> dict:
     }
     for k, v in d["fx"].items():
         out["fx"][k] = {"series": rnd(v.get("series", [])), "src": v.get("src", ""),
+                        "intra": rnd(v.get("intra") or []),
                         "live": v.get("live"), "live_prev": v.get("live_prev"), "live_time": v.get("live_time"),
                         "levels": {k: (round(x, 6) if isinstance(x, float) else x) for k, x in (v.get("levels") or {}).items()} or None}
     for sid, cc, name, ysym, _ in cat.INDICES:

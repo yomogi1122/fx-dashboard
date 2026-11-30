@@ -120,6 +120,8 @@ class Fake:
         bars = [{"date": d, "o": c, "h": c + 1, "l": c - 1, "c": c} for d, c in
                 (("2026-11-20", 148.0), ("2026-11-23", 149.0), ("2026-11-24", 150.0))]
         return bars, {"regularMarketPrice": 150.0, "chartPreviousClose": 149.0}
+    def fetch_yahoo_intraday(self, sym, rng="5d", interval="15m"):
+        return [["2026-11-30T00:00Z", 149.5], ["2026-11-30T00:15Z", 149.6]]
     def fetch_stooq(self, sym): return [("2020-01-02", 5.0), (time.strftime("%Y-%m-%d"), 6.0)]
     def fetch_fred(self, i, since=None):
         if i == "INDPRO": raise RuntimeError("boom")
@@ -157,6 +159,7 @@ def test_engine_fallback_and_status():
     d = e.data
     assert "USD/JPY" in d["fx"] and d["fx"]["USD/JPY"]["live"] == 150.0
     assert d["fx"]["USD/JPY"]["levels"]["prev_week_close"] == 148.0 and d["fx"]["USD/JPY"]["levels"]["prev_close"] == 149.0
+    assert d["fx"]["USD/JPY"]["intra"][-1] == ["2026-11-30T00:15Z", 149.6]
     assert d["stocks"]["N225"]["src"].startswith("二次(Yahoo)")
     assert d["stocks"]["FTSE"]["src"].startswith("二次(Stooq)")      # Yahoo失敗→Stooq
     assert "US_UNEMP" not in d["ind"]                                  # BLS・DBnomicsとも失敗→未取得
@@ -408,6 +411,13 @@ def test_yahoo_ohlc_and_levels():
           "indicators": {"quote": [{"open": [1, 2, 3, 4], "high": [2, 3, None, 5], "low": [0.5, 1.5, 2.5, 3.5], "close": [1.5, 2.5, 3.5, 4.5]}]}}]}}
     bars, meta = s.parse_yahoo_ohlc(js)
     assert [b["date"] for b in bars] == ["2025-11-24", "2025-11-25", "2025-11-27"] and meta["regularMarketPrice"] == 151.0
+
+def test_yahoo_intraday():
+    # UTCのISO時刻・時刻順。終値が欠けた足は捨てる
+    js = {"chart": {"result": [{"meta": {"gmtoffset": 0},
+          "timestamp": [1764029700, 1764028800, 1764030600],
+          "indicators": {"quote": [{"close": [150.2, 150.1, None]}]}}]}}
+    assert s.parse_yahoo_intraday(js) == [["2025-11-25T00:00Z", 150.1], ["2025-11-25T00:15Z", 150.2]]
 
 def test_fx_levels():
     mk_ = lambda d, c: {"date": d, "o": c, "h": c + 1, "l": c - 1, "c": c}

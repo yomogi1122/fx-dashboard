@@ -121,6 +121,12 @@ class Engine:
                     for k in ("live", "live_prev", "live_time", "levels"):
                         ent.pop(k, None)
                 self._status(f"為替:{name} 実勢", False, repr(e))
+            # 当日・1週間チャート用の15分足(直近5営業日)。失敗時は前回分を残す
+            try:
+                ent["intra"] = self._retry(lambda: self.f.fetch_yahoo_intraday(f"{base}{quote}=X", "5d", "15m"), 2)
+                self._status(f"為替:{name} 15分足", True, f"Yahoo {len(ent['intra'])}本")
+            except Exception as e:  # noqa: BLE001
+                self._status(f"為替:{name} 15分足", False, repr(e))
             if ent.get("series") or ent.get("live"):
                 with self.lock:
                     self.data["fx"][name] = ent

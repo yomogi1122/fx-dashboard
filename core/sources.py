@@ -493,6 +493,28 @@ def fetch_yahoo_ohlc(symbol: str, rng: str = "1mo"):
     return parse_yahoo_ohlc(json.loads(http_text(url)))
 
 
+def parse_yahoo_intraday(js: dict):
+    """日中足の終値。時刻はUTCのISO文字列(例 2026-11-30T12:15Z)。戻り値 [[時刻, 終値], ...]"""
+    res = js["chart"]["result"][0]
+    q = (res.get("indicators", {}).get("quote") or [{}])[0]
+    closes = q.get("close") or []
+    rows = {}
+    for t, c in zip(res.get("timestamp") or [], closes):
+        c = _num(c)
+        if c is None:
+            continue
+        rows[int(t)] = c
+    if not rows:
+        raise ValueError("Yahoo: no intraday data")
+    return [[datetime.fromtimestamp(t, timezone.utc).strftime("%Y-%m-%dT%H:%MZ"), rows[t]] for t in sorted(rows)]
+
+
+def fetch_yahoo_intraday(symbol: str, rng: str = "5d", interval: str = "15m"):
+    url = ("https://query1.finance.yahoo.com/v8/finance/chart/"
+           f"{urllib.parse.quote(symbol)}?range={rng}&interval={interval}")
+    return parse_yahoo_intraday(json.loads(http_text(url)))
+
+
 def fetch_stooq(symbol: str):
     """Stooq 日足CSV(二次の予備)。"""
     text = http_text(f"https://stooq.com/q/d/l/?s={urllib.parse.quote(symbol)}&i=d")
