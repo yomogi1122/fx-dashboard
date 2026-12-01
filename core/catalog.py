@@ -198,24 +198,28 @@ def _stooq(sym):
     return {"type": "stooq", "symbol": sym}
 
 
+def _cnbc(sym):
+    """CNBC(二次)。市場の利回りを日次で最新まで取れるので先頭で使い、公式統計は予備にする"""
+    return {"type": "cnbc", "symbol": sym, "since": SINCE_BOND}
+
+
 BONDS = [
     # country, 名称, sources
-    ("JP", "日本 10年国債", [{"type": "mof", "col": 10, "since": SINCE_BOND}, _stooq("10jpy.b")]),
-    ("US", "米国 10年国債", [
+    ("JP", "日本 10年国債", [_cnbc("JP10Y"), {"type": "mof", "col": 10, "since": SINCE_BOND}, _stooq("10jpy.b")]),
+    ("US", "米国 10年国債", [_cnbc("US10Y"),
         {"type": "merge", "parts": [_dbn("FED/H15/RIFLGFCY10_N.B"), {"type": "treasury"}]},
         {"type": "fred", "id": "DGS10", "since": SINCE_BOND}, _stooq("10usy.b")]),
-    ("GB", "英国 10年国債", [{"type": "boe", "code": "IUDMNPY", "since": "01/Jan/2005"}, _stooq("10gby.b")]),
-    ("FR", "フランス 10年国債", [_stooq("10fry.b"), {"type": "ecb", "key": "IRS/M.FR.L.L40.CI.0000.EUR.N.Z", "since": SINCE_BOND}]),
-    ("DE", "ドイツ 10年国債", [
+    ("GB", "英国 10年国債", [_cnbc("GB10Y"), {"type": "boe", "code": "IUDMNPY", "since": "01/Jan/2005"}, _stooq("10gby.b")]),
+    ("FR", "フランス 10年国債", [_cnbc("FR10Y"), _stooq("10fry.b"), {"type": "ecb", "key": "IRS/M.FR.L.L40.CI.0000.EUR.N.Z", "since": SINCE_BOND}]),
+    ("DE", "ドイツ 10年国債", [_cnbc("DE10Y"),
         {"type": "bundesbank", "key": "BBSIS/D.I.ZST.ZI.EUR.S1311.B.A604.R10XX.R.A.A._Z._Z.A", "since": SINCE_BOND},
         _stooq("10dey.b"), {"type": "ecb", "key": "IRS/M.DE.L.L40.CI.0000.EUR.N.Z", "since": SINCE_BOND}]),
-    ("AU", "豪州 10年国債", [_rba("f2-data", "FCMYGBAG10D"), _stooq("10auy.b")]),
-    ("CN", "中国 10年国債", [_stooq("10cny.b")]),
+    ("AU", "豪州 10年国債", [_cnbc("AU10Y"), _rba("f2-data", "FCMYGBAG10D"), _stooq("10auy.b")]),
+    ("CN", "中国 10年国債", [_cnbc("CN10Y"), _stooq("10cny.b")]),
 ]
 
-# 国債の当日値(日中)。Yahoo Finance(二次)。利回り(%)がそのまま入る銘柄のみ。無い国は表示しない
-BOND_LIVE = {"US": "^TNX", "JP": "^TMBMKJP-10Y", "GB": "^TMBMKGB-10Y",
-             "FR": "^TMBMKFR-10Y", "DE": "^TMBMKDE-10Y", "AU": "^TMBMKAU-10Y"}
+# 国債の当日値(日中)。CNBC(二次)の現在値。無い国は表示しない
+BOND_LIVE = {"JP": "JP10Y", "US": "US10Y", "GB": "GB10Y", "FR": "FR10Y", "DE": "DE10Y", "AU": "AU10Y", "CN": "CN10Y"}
 
 # ---- 市場環境(Yahoo Finance・二次): id, 名称, シンボル, 小数桁
 MARKETS = [

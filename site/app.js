@@ -477,7 +477,7 @@ function renderStatus() {
 /* ------------------------------------------------------------ 国債(10年債利回り) */
 const isDailySeries = (s) => s && s.length > 1 && (Date.parse(s[s.length - 1][0]) - Date.parse(s[s.length - 2][0])) / 864e5 <= 10;
 
-// 当日値(Yahoo・日中)があればそれを、なければ日次の最新値を返す
+// 当日値(CNBC・日中)があればそれを、なければ日次の最新値を返す
 function bondNow(e) {
   const sm = summarize(e.series), lv = e.live;
   if (lv && lv.value != null && sm) {
@@ -496,9 +496,9 @@ function renderBonds() {
       const e = B[c], sm = summarize(e.series);
       if (!sm) return `<tr class="fail click ${S.sel.bonds === c ? "sel" : ""}" data-k="${c}"><td><b>${cname(c)}</b></td><td colspan="4">取得できていません(データ取得状況タブを参照)</td></tr>`;
       const daily = isDailySeries(e.series), nw = bondNow(e);
-      return `<tr class="click ${S.sel.bonds === c ? "sel" : ""}" data-k="${c}"><td><b>${cname(c)}</b></td><td class="n"><b>${fmt(nw.value, 3)}</b></td><td class="n">${nw.change != null ? chg(nw.change, 3) : '<span class="flat">日次なし</span>'}</td><td>${nw.label}${daily || nw.live ? "" : ' <span class="badge stale" title="日次の取得元が使えず月次データです">月次</span>'}${nw.live ? ` <small class="muted">(確定値 ${sm.date}: ${fmt(sm.value, 3)})</small>` : ""}</td><td class="src">${srcBadge(e.src)}${e.fallback_used ? "(代替)" : ""}${nw.live ? ' <span class="badge">当日=二次(Yahoo)</span>' : ""}</td></tr>`;
+      return `<tr class="click ${S.sel.bonds === c ? "sel" : ""}" data-k="${c}"><td><b>${cname(c)}</b></td><td class="n"><b>${fmt(nw.value, 3)}</b></td><td class="n">${nw.change != null ? chg(nw.change, 3) : '<span class="flat">日次なし</span>'}</td><td>${nw.label}${daily || nw.live ? "" : ' <span class="badge stale" title="日次の取得元が使えず月次データです">月次</span>'}${nw.live ? ` <small class="muted">(確定値 ${sm.date}: ${fmt(sm.value, 3)})</small>` : ""}</td><td class="src">${srcBadge(e.src)}${e.fallback_used ? "(代替)" : ""}${nw.live ? ` <span class="badge">当日=${esc(e.live.src || "二次(CNBC)")}</span>` : ""}</td></tr>`;
     }).join("") || '<tr><td colspan="5" class="empty">該当するデータがありません</td></tr>'
-  }</tbody></table><p class="src">「当日」は Yahoo Finance(二次)の日中値で、約5分ごとに更新されます(取得できない国は日次の確定値)。前日比は前営業日終値からの利回りの差(%ポイント。0.010=1bp)です。一次情報の日次データが取れない国は Stooq(二次)または月次データで代替し、その旨を表示します。</p>`;
+  }</tbody></table><p class="src">「当日」と日次の利回りは CNBC(二次・市場の利回り)の値で、データ更新のたびに最新になります(取得できない国は各国の公式統計など)。前日比は前営業日終値からの利回りの差(%ポイント。0.010=1bp)です。CNBC が取れない国は公式統計・Stooq または月次データで代替し、その旨を表示します。</p>`;
   bindRows("#bond-table", "bonds", renderBonds);
 
   // 過去20日: 各国の直近20営業日の日付を集め、新しい順に20行

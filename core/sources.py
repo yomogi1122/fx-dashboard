@@ -13,7 +13,7 @@ import ssl
 import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from email.utils import parsedate_to_datetime
 
 UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) FXDash/1.0"
@@ -491,6 +491,66 @@ def fetch_yahoo_ohlc(symbol: str, rng: str = "1mo"):
     url = ("https://query1.finance.yahoo.com/v8/finance/chart/"
            f"{urllib.parse.quote(symbol)}?range={rng}&interval=1d")
     return parse_yahoo_ohlc(json.loads(http_text(url)))
+
+
+def parse_cnbc_bars(js: dict):
+    """CNBC の日足(終値)。日付は CNBC の取引日ラベル。土日のラベル(時間外の値)は捨てる"""
+    out = []
+    for b in (js.get("barData") or {}).get("priceBars") or []:
+        t = str(b.get("tradeTime") or "")[:8]
+        if len(t) != 8:
+            continue
+        d = f"{t[:4]}-{t[4:6]}-{t[6:]}"
+        if date.fromisoformat(d).weekday() >= 5:
+            continue
+        out.append((d, _num(b.get("close"))))
+    series = _clean(out)
+    if not series:
+        raise ValueError("CNBC: no data")
+    return series
+
+
+def fetch_cnbc_bars(symbol: str, since: str = "2005-01-01"):
+    """CNBC の日足(二次)。例: JP10Y / US10Y / GB10Y / DE10Y / FR10Y / AU10Y / CN10Y"""
+    # 配信側の一部が古い内容(直近数日が欠けた日足)を返すことがあるため、終了時刻を変えた別URLで4回取得して
+    # 日付ごとに合わせる(どれかが最新なら欠けない)。全部失敗した時だけ例外
+    day = (_today_jst() + timedelta(days=1)).strftime("%Y%m%d")
+    merged, last_err = [], None
+    for i in range(4):
+        end = day + (datetime.now(timezone.utc) + timedelta(seconds=i)).strftime("%H%M%S")
+        url = (f"https://ts-api.cnbc.com/harmony/app/bars/{urllib.parse.quote(symbol)}/1D/"
+               f"{since.replace('-', '')}000000/{end}/adjusted/EST5EDT.json")
+        try:
+            merged += parse_cnbc_bars(json.loads(http_text(url)))
+        except Exception as e:  # noqa: BLE001
+            last_err = e
+    if not merged:
+        raise last_err or ValueError("CNBC: no data")
+    return _clean(merged)
+
+
+def parse_cnbc_quotes(js: dict):
+    """CNBC の現在値。戻り値 {symbol: {"value", "prev", "time"(UNIX秒)}}"""
+    out = {}
+    qs = (js.get("FormattedQuoteResult") or {}).get("FormattedQuote") or []
+    for q in qs if isinstance(qs, list) else [qs]:
+        v = _num(str(q.get("last", "")).rstrip("%").replace(",", ""))
+        if v is None:
+            continue
+        prev = _num(str(q.get("previous_day_closing", "")).rstrip("%").replace(",", ""))
+        t = None
+        try:
+            t = int(datetime.strptime(q.get("last_time", ""), "%Y-%m-%dT%H:%M:%S.%f%z").timestamp())
+        except (TypeError, ValueError):
+            pass
+        out[q.get("symbol")] = {"value": v, "prev": prev, "time": t}
+    return out
+
+
+def fetch_cnbc_quotes(symbols):
+    url = ("https://quote.cnbc.com/quote-html-webservice/restQuote/symbolType/symbol?symbols="
+           + urllib.parse.quote("|".join(symbols)) + "&requestMethod=itv&noform=1&partnerId=2&fund=1&exthrs=1&output=json")
+    return parse_cnbc_quotes(json.loads(http_text(url, headers={"User-Agent": "Mozilla/5.0"})))
 
 
 def parse_yahoo_intraday(js: dict):

@@ -29,7 +29,7 @@ TIER = {"ecb": "一次(ECB)", "eurostat": "一次(Eurostat)", "boe": "一次(イ
         "rba": "一次(豪準備銀行)", "ons": "一次(英国統計局)", "boj": "一次(日本銀行)", "mof": "一次(財務省)",
         "nyfed": "一次(NY連銀)", "oecd": "一次(OECD・各国統計局公表値)", "bls": "一次(米労働統計局)", "treasury": "一次(米財務省)", "merge": "一次(複数公式統計を連結)", "bis": "一次(BIS・各中銀公表値)",
         "dbnomics": "一次(DBnomics経由)", "dbnomics_multi": "一次(DBnomics経由)", "fred": "二次(FRED)",
-        "yahoo": "二次(Yahoo)", "stooq": "二次(Stooq)", "bundesbank": "一次(ドイツ連銀)"}
+        "yahoo": "二次(Yahoo)", "stooq": "二次(Stooq)", "cnbc": "二次(CNBC)", "bundesbank": "一次(ドイツ連銀)"}
 
 
 def data_dir() -> str:
@@ -186,6 +186,8 @@ class Engine:
             return self.f.fetch_mof_jgb(s.get("col", 10))
         if t == "stooq":
             return self.f.fetch_stooq(s["symbol"])
+        if t == "cnbc":
+            return self.f.fetch_cnbc_bars(s["symbol"], **kw)
         if t == "bundesbank":
             return self.f.fetch_bundesbank(s["key"], **kw)
         if t == "nyfed":
@@ -251,21 +253,27 @@ class Engine:
         self._status(f"指標:{cat.COUNTRIES[ind['country']]} {ind['name']}", False, " | ".join(errs))
 
     def job_bond_live(self, item):
-        """国債の当日値(Yahoo・日中)。取得できない国は表示しない。極端に離れた値(単位違い等)は捨てる"""
+        """国債の現在値(CNBC・二次)。取得できない国は表示しない。極端に離れた値(単位違い等)は捨てる"""
         cc, name, _ = item
         sym = cat.BOND_LIVE.get(cc)
         if not sym:
             return
         try:
-            bars, meta = self._retry(lambda: self.f.fetch_yahoo_ohlc(sym, "1mo"), 2)
-            v, prev = meta.get("regularMarketPrice"), an.live_prev(bars, meta)
+            q = self._retry(lambda: self.f.fetch_cnbc_quotes([sym]), 2).get(sym)
+            if not q:
+                raise ValueError("CNBC: 値なし")
+            v, prev = q["value"], q.get("prev")
             base = (self.data["bonds"].get(cc, {}).get("series") or [[None, None]])[-1][1]
-            if v is None or (base is not None and abs(v - base) > 1.5):
+            if base is not None and abs(v - base) > 1.5:
                 raise ValueError(f"値が不自然: {v} (日次 {base})")
             with self.lock:
-                self.data["bond_live"][cc] = {"value": v, "prev": prev, "time": meta.get("regularMarketTime"), "sym": sym}
-            self._status(f"国債当日:{name}", True, f"Yahoo {sym} {v}")
+                self.data["bond_live"][cc] = {"value": v, "prev": prev, "time": q.get("time"), "sym": sym, "src": "二次(CNBC)"}
+            self._status(f"国債当日:{name}", True, f"CNBC {sym} {v}")
         except Exception as e:  # noqa: BLE001
+            old = self.data["bond_live"].get(cc)
+            if old and time.time() - (old.get("time") or 0) > 7200:   # 古い値を「現在値」として出し続けない
+                with self.lock:
+                    self.data["bond_live"].pop(cc, None)
             self._status(f"国債当日:{name}", False, repr(e))
 
     def job_bond(self, item, force=False):
@@ -280,6 +288,9 @@ class Engine:
         for s in sources:
             try:
                 raw = self._retry(lambda s=s: self._fetch_source(s))
+                if s["type"] == "cnbc" and cur and cur.get("src_id") == s["symbol"]:
+                    # CNBC は直近の日付が欠けた古い内容を返すことがあるので、前回分と日付ごとに合わせる(今回の値を優先)
+                    raw = sorted({**dict(cur.get("series") or []), **dict(raw)}.items())
                 series = an.compact_long(an.cut_years(sorted(raw), BOND_YEARS))
                 if not series:
                     raise ValueError("データなし")

@@ -123,6 +123,11 @@ class Fake:
     def fetch_yahoo_intraday(self, sym, rng="5d", interval="15m"):
         return [["2026-11-30T00:00Z", 149.5], ["2026-11-30T00:15Z", 149.6]]
     def fetch_stooq(self, sym): return [("2020-01-02", 5.0), (time.strftime("%Y-%m-%d"), 6.0)]
+    def fetch_cnbc_bars(self, sym, since=None):
+        if sym == "CN10Y": raise RuntimeError("down")
+        return [("2020-01-02", 4.0), (time.strftime("%Y-%m-%d"), 4.5)]
+    def fetch_cnbc_quotes(self, syms):
+        return {sym: {"value": 150.0 if sym == "GB10Y" else 4.6, "prev": 4.5, "time": int(time.time())} for sym in syms if sym != "AU10Y"}
     def fetch_fred(self, i, since=None):
         if i == "INDPRO": raise RuntimeError("boom")
         return mk(140, v=100)
@@ -180,8 +185,8 @@ def test_bonds():
     e.refresh(force=True)
     b = e.data["bonds"]
     assert set(b) == {c for c, _, _ in cat.BONDS}
-    assert b["JP"]["src"].startswith("一次(財務省)") and not b["JP"]["fallback_used"]
-    assert b["DE"]["src"].startswith("二次(Stooq)") and b["DE"]["fallback_used"]      # ドイツ連銀失敗→Stooq
+    assert b["JP"]["src"] == "二次(CNBC)" and not b["JP"]["fallback_used"] and b["JP"]["series"][-1][1] == 4.5
+    assert b["CN"]["src"].startswith("二次(Stooq)") and b["CN"]["fallback_used"]      # CNBC失敗→Stooq
     assert b["CN"]["series"][-1][1] == 6.0
     assert not any(k.endswith("_10Y") for k in e.data["ind"])                          # 経済指標からは移動済み
     # 週次への間引き: 古い日次は週ごとの最終値、直近は日次のまま
@@ -246,15 +251,28 @@ def test_bond_live():
     assert an.live_prev(bars2, {"regularMarketTime": t}) == 3.0           # 最新の足が当日なら1本前
     e = Engine(path=os.path.join(tempfile.mkdtemp(), "c.json"), fetchers=Fake())
     e.refresh(force=True)
-    assert "US" not in e.data["bond_live"]                                # 偽Yahooの150は日次(約5)から離れすぎ→捨てる
-    assert e.data["status"]["国債当日:米国 10年国債"]["ok"] is False
-    class Y(Fake):
-        def fetch_yahoo_ohlc(self, sym, rng="1mo"):
-            return [{"date": "2026-11-26", "c": 1.0}, {"date": "2026-11-27", "c": 1.1}], {"regularMarketPrice": 1.2}
-    e2 = Engine(path=os.path.join(tempfile.mkdtemp(), "c.json"), fetchers=Y())
-    e2.refresh(force=True)
-    assert e2.data["bond_live"]["JP"]["value"] == 1.2 and e2.data["bond_live"]["JP"]["prev"] == 1.0
-    assert "CN" not in e2.data["bond_live"]                               # Yahoo銘柄なしの国は対象外
+    assert e.data["bond_live"]["JP"] == {"value": 4.6, "prev": 4.5, "time": e.data["bond_live"]["JP"]["time"], "sym": "JP10Y", "src": "二次(CNBC)"}
+    assert "GB" not in e.data["bond_live"]                                # 150 は日次(約4.5)から離れすぎ→捨てる
+    assert e.data["status"]["国債当日:英国 10年国債"]["ok"] is False
+    assert "AU" not in e.data["bond_live"]                                # 値なし
+
+def test_cnbc_bond_merge_cache():
+    # CNBC が直近の欠けた古い内容を返しても、前回取得した直近の値を残す
+    e = Engine(path=os.path.join(tempfile.mkdtemp(), "c.json"), fetchers=Fake())
+    today = time.strftime("%Y-%m-%d")
+    e.data["bonds"]["JP"] = {"series": [("2020-01-02", 4.0), ("2099-01-01", 9.9)], "src_id": "JP10Y", "fetched": 0, "sig": "x"}
+    e.job_bond(next(b for b in cat.BONDS if b[0] == "JP"), force=True)
+    ser = dict(e.data["bonds"]["JP"]["series"])
+    assert ser["2099-01-01"] == 9.9 and ser[today] == 4.5
+
+def test_cnbc_parse():
+    js = {"barData": {"priceBars": [{"tradeTime": "20261127000000", "close": "2.6430"}, {"tradeTime": "20261128000000", "close": "2.6410"},
+                                    {"tradeTime": "20261130000000", "close": "2.6450"}, {"tradeTime": "20261201000000", "close": None}]}}
+    assert s.parse_cnbc_bars(js) == [("2026-11-27", 2.643), ("2026-11-30", 2.645)]   # 土曜ラベル・欠損は捨てる
+    q = {"FormattedQuoteResult": {"FormattedQuote": [{"symbol": "JP10Y", "last": "2.684%", "previous_day_closing": "2.658%", "last_time": "2026-12-01T19:33:20.000+0900"},
+                                                     {"symbol": "XX10Y", "last": "UNCH"}]}}
+    r = s.parse_cnbc_quotes(q)
+    assert r == {"JP10Y": {"value": 2.684, "prev": 2.658, "time": 1796121200}}
 
 def test_catalog_integrity():
     ids = [i["id"] for i in cat.INDICATORS]
